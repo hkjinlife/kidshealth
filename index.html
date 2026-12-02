@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="건강수첩">
+<meta name="theme-color" content="#1d4ed8">
+<title>자녀 건강수첩</title>
+<link rel="stylesheet" href="app.css?v=1">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<script src="vendor/chart.umd.min.js" defer></script>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-row">
+    <h1 id="appTitle">자녀 건강수첩</h1>
+    <div class="topbar-right">
+      <button class="btn sync-chip" id="syncBtn" type="button" hidden>↻ 동기화</button>
+      <div class="save-state" id="saveState" title="저장 상태">불러오는 중…</div>
+    </div>
+  </div>
+  <div class="topbar-row">
+    <div class="segmented" id="childSwitch" role="tablist" aria-label="자녀 선택"></div>
+    <div class="btn-row">
+      <button class="btn btn-quiet" id="pullBtn" type="button" title="구글 드라이브 최신 내용 새로고침" hidden>새로고침</button>
+      <button class="btn btn-quiet" id="saveBtn" type="button">저장</button>
+    </div>
+  </div>
+  <nav class="tabs" id="tabs" role="tablist">
+    <button class="tab is-active" data-view="home" role="tab">홈 요약</button>
+    <button class="tab" data-view="schedule" role="tab">접종·검진</button>
+    <button class="tab" data-view="fever" role="tab">발열·해열제</button>
+    <button class="tab" data-view="growth" role="tab">성장 기록</button>
+    <button class="tab" data-view="emergency" role="tab">응급·달빛·약국</button>
+    <button class="tab" data-view="settings" role="tab">설정·메모</button>
+  </nav>
+</header>
+
+<main id="app" class="app"></main>
+
+<div id="modalRoot"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

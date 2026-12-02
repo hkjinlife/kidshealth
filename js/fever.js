@@ -1,0 +1,237 @@
+// 발열 분석, 체중 기반 해열제 정밀 용량 산출 및 단독·교차복용 안전 타이머 엔진
+import { ageMonthsOn } from './schedule.js';
+
+export const ANTIPYRETICS = [
+  {
+    key: 'apap',
+    group: 'APAP', // 아세트아미노펜 계열
+    groupLabel: '아세트아미노펜 계열',
+    color: '#e34948',
+    badgeClass: 'drug-apap',
+    name: '챔프 시럽(빨강) / 어린이 타이레놀 현탁액',
+    shortName: '아세트아미노펜 (32mg/mL)',
+    concMgPerMl: 32, // 100mL 중 3.2g
+    minMgKg: 10,
+    recMgKg: 12.5,
+    maxMgKg: 15,
+    maxDailyMgKg: 75,
+    maxDailyMgAbs: 4000,
+    sameIntervalHours: 4,
+    crossIntervalHours: 2,
+    minAgeMonths: 4,
+    note: '4~6시간 간격, 하루 최대 5회 (75mg/kg/일 이내)',
+  },
+  {
+    key: 'ibu',
+    group: 'NSAID', // NSAID 계열 (덱시부프로펜과 서로 교차복용 금지!)
+    groupLabel: '이부프로펜 (NSAID 계열)',
+    color: '#2a78d6',
+    badgeClass: 'drug-ibu',
+    name: '어린이 부루펜 시럽 / 챔프 이부펜(파랑)',
+    shortName: '이부프로펜 (20mg/mL)',
+    concMgPerMl: 20, // 100mL 중 2.0g
+    minMgKg: 5,
+    recMgKg: 8,
+    maxMgKg: 10,
+    maxDailyMgKg: 40,
+    maxDailyMgAbs: 2400,
+    sameIntervalHours: 6,
+    crossIntervalHours: 2,
+    minAgeMonths: 6,
+    note: '6~8시간 간격 (생후 6개월 이상). 맥시부펜과 교차복용 금지!',
+  },
+  {
+    key: 'dex',
+    group: 'NSAID', // NSAID 계열 (이부프로펜과 동일 계열 취급!)
+    groupLabel: '덱시부프로펜 (NSAID 계열)',
+    color: '#6d4aff',
+    badgeClass: 'drug-dex',
+    name: '맥시부펜 시럽 / 애니펜 시럽',
+    shortName: '덱시부프로펜 (12mg/mL)',
+    concMgPerMl: 12, // 100mL 중 1.2g
+    minMgKg: 5,
+    recMgKg: 6,
+    maxMgKg: 7,
+    maxDailyMgKg: 28,
+    maxDailyMgAbs: 1200,
+    sameIntervalHours: 4,
+    crossIntervalHours: 2,
+    minAgeMonths: 6,
+    note: '4~6시간 간격 (생후 6개월 이상). 부루펜·이부펜과 교차복용 금지!',
+  },
+];
+
+export function classifyTemp(tempC) {
+  const t = Number(tempC);
+  if (t >= 39.0) return { level: 'high', label: '고열', color: '#d92d20' };
+  if (t >= 38.0) return { level: 'fever', label: '발열', color: '#eb6834' };
+  if (t >= 37.5) return { level: 'mild', label: '미열', color: '#d98200' };
+  return { level: 'normal', label: '정상', color: '#008300' };
+}
+
+export function calcDrugDose(spec, weightKg, childBirthDate, todayIso) {
+  const w = Number(weightKg) || 0;
+  const ageM = childBirthDate ? ageMonthsOn(childBirthDate, todayIso) : 24;
+  const ageAllowed = ageM >= spec.minAgeMonths;
+  if (w <= 0) {
+    return { ...spec, valid: false, ageAllowed };
+  }
+  const minMl = (w * spec.minMgKg) / spec.concMgPerMl;
+  const recMlRaw = (w * spec.recMgKg) / spec.concMgPerMl;
+  const maxMl = (w * spec.maxMgKg) / spec.concMgPerMl;
+  // 실제 복용 편의상 0.5mL 또는 0.1mL 단위 반올림 (1회 최대용량 내)
+  const recMl = Math.min(maxMl, Math.round(recMlRaw * 10) / 10);
+  const maxDailyMg = Math.min(spec.maxDailyMgAbs, w * spec.maxDailyMgKg);
+  const maxDailyMl = maxDailyMg / spec.concMgPerMl;
+
+  return {
+    ...spec,
+    valid: true,
+    ageAllowed,
+    weightKg: w,
+    minMl: Number(minMl.toFixed(1)),
+    recMl: Number(recMl.toFixed(1)),
+    maxMl: Number(maxMl.toFixed(1)),
+    recMg: Math.round(recMl * spec.concMgPerMl),
+    maxDailyMg: Math.round(maxDailyMg),
+    maxDailyMl: Number(maxDailyMl.toFixed(1)),
+  };
+}
+
+function fmtHM(ms) {
+  const d = new Date(ms);
+  return d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+function fmtRemain(diffMs) {
+  if (diffMs <= 0) return '지금 가능';
+  const mins = Math.ceil(diffMs / 60000);
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h > 0 ? `${h}시간 ${m}분 남음` : `${m}분 남음`;
+}
+
+function fmtElapsed(diffMs) {
+  if (diffMs < 60000) return '방금 전';
+  const mins = Math.floor(diffMs / 60000);
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h >= 48) return `${Math.floor(h / 24)}일 전`;
+  return h > 0 ? `${h}시간 ${m}분 경과` : `${m}분 경과`;
+}
+
+export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date.now()) {
+  const logs = (medLogs || [])
+    .filter((m) => !m.deleted && m.childId === childId && m.at)
+    .map((m) => ({ ...m, ms: new Date(m.at).getTime() }))
+    .filter((m) => !Number.isNaN(m.ms))
+    .sort((a, b) => b.ms - a.ms);
+
+  // 최근 24시간 계열별 누적량
+  const since24h = nowMs - 24 * 3600 * 1000;
+  const recent24 = logs.filter((m) => m.ms >= since24h);
+
+  const apap24Mg = recent24.filter((m) => m.group === 'APAP').reduce((s, m) => s + (Number(m.doseMg) || 0), 0);
+  const nsaid24Mg = recent24.filter((m) => m.group === 'NSAID').reduce((s, m) => s + (Number(m.doseMg) || 0), 0);
+  // 이부프로펜과 덱시부프로펜은 일일 최대량 비율(%)로 합산해 안전 한도 계산
+  const w = Number(weightKg) || 10;
+  const apapPct = Math.round((apap24Mg / Math.min(4000, w * 75)) * 100);
+  const nsaidPct = Math.round(recent24.filter((m) => m.group === 'NSAID').reduce((sum, m) => {
+    const spec = ANTIPYRETICS.find((a) => a.key === m.drugKey) || ANTIPYRETICS[2];
+    const maxMg = Math.min(spec.maxDailyMgAbs, w * spec.maxDailyMgKg);
+    return sum + ((Number(m.doseMg) || 0) / maxMg) * 100;
+  }, 0));
+
+  const last = logs[0] || null;
+  if (!last) {
+    return {
+      hasRecent: false,
+      last: null,
+      apap24Mg: Math.round(apap24Mg),
+      nsaid24Mg: Math.round(nsaid24Mg),
+      apapPct,
+      nsaidPct,
+    };
+  }
+
+  const spec = ANTIPYRETICS.find((a) => a.key === last.drugKey) || ANTIPYRETICS[0];
+  const elapsedMs = nowMs - last.ms;
+  const crossAtMs = last.ms + spec.crossIntervalHours * 3600 * 1000;
+  const sameAtMs = last.ms + spec.sameIntervalHours * 3600 * 1000;
+
+  const crossGroupName = spec.group === 'APAP'
+    ? '이부프로펜 또는 덱시부프로펜(맥시부펜) 중 1종'
+    : '아세트아미노펜(챔프빨강·타이레놀) 계열만 가능';
+
+  const forbiddenNotice = spec.group === 'NSAID'
+    ? '주의: 이부프로펜(부루펜·챔프파랑)과 덱시부프로펜(맥시부펜)은 같은 NSAID 계열이므로 서로 교차복용하면 안 됩니다!'
+    : '';
+
+  return {
+    hasRecent: elapsedMs <= 24 * 3600 * 1000,
+    last,
+    spec,
+    elapsedLabel: fmtElapsed(elapsedMs),
+    crossReady: nowMs >= crossAtMs,
+    crossTimeLabel: fmtHM(crossAtMs),
+    crossRemainLabel: fmtRemain(crossAtMs - nowMs),
+    crossGroupName,
+    sameReady: nowMs >= sameAtMs,
+    sameTimeLabel: fmtHM(sameAtMs),
+    sameRemainLabel: fmtRemain(sameAtMs - nowMs),
+    forbiddenNotice,
+    apap24Mg: Math.round(apap24Mg),
+    nsaid24Mg: Math.round(nsaid24Mg),
+    apapPct,
+    nsaidPct,
+  };
+}
+
+export function analyzeFeverSummary(childId, feverLogs, nowMs = Date.now()) {
+  const since48h = nowMs - 48 * 3600 * 1000;
+  const logs = (feverLogs || [])
+    .filter((f) => !f.deleted && f.childId === childId && f.at)
+    .map((f) => ({ ...f, ms: new Date(f.at).getTime(), tempC: Number(f.tempC) }))
+    .filter((f) => !Number.isNaN(f.ms) && f.tempC > 30)
+    .sort((a, b) => b.ms - a.ms);
+
+  const latest = logs[0] || null;
+  const recent48 = logs.filter((f) => f.ms >= since48h).sort((a, b) => a.ms - b.ms);
+  const maxTemp48 = recent48.length ? Math.max(...recent48.map((x) => x.tempC)) : null;
+
+  // 발열 피크(>=38.0°C) 간 간격 계산 (최소 1.5시간 이상 떨어진 재발열 스파이크 기준)
+  const spikes = [];
+  recent48.forEach((pt) => {
+    if (pt.tempC >= 38.0) {
+      const prev = spikes[spikes.length - 1];
+      if (!prev || pt.ms - prev.ms >= 90 * 60000) {
+        spikes.push(pt);
+      } else if (pt.tempC > prev.tempC) {
+        spikes[spikes.length - 1] = pt;
+      }
+    }
+  });
+
+  let intervalText = '최근 48시간 내 반복 발열 간격 데이터 없음';
+  if (spikes.length >= 2) {
+    const diffsH = [];
+    for (let i = 1; i < spikes.length; i += 1) {
+      diffsH.push((spikes[i].ms - spikes[i - 1].ms) / 3600000);
+    }
+    const lastGap = diffsH[diffsH.length - 1];
+    const avgGap = diffsH.reduce((a, b) => a + b, 0) / diffsH.length;
+    intervalText = diffsH.length >= 2
+      ? `최근 발열 간격 ${lastGap.toFixed(1)}시간 (평균 ${avgGap.toFixed(1)}시간, ${lastGap >= diffsH[0] ? '간격 벌어지는 추세' : '간격 좁음 주의'})`
+      : `직전 발열(≥38°C) 간격 약 ${lastGap.toFixed(1)}시간`;
+  }
+
+  return {
+    latest,
+    latestElapsed: latest ? fmtElapsed(nowMs - latest.ms) : null,
+    latestClass: latest ? classifyTemp(latest.tempC) : null,
+    recent48,
+    maxTemp48,
+    spikeCount48: spikes.length,
+    intervalText,
+  };
+}
