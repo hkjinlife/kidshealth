@@ -1,9 +1,10 @@
-// 앱 시작점: 데이터 부팅, 구글 드라이브 3초 자동 동기화, 탭 전환 연결
+// 앱 시작점: 데이터 부팅, 구글 드라이브 3초 자동 동기화, 모바일 하단/데스크톱 상단 탭 전환 연결
 import { state, boot, onChange, save, saveUI, applyIncoming } from './store.js';
 import { render, toast } from './views.js';
 import * as gd from './gdrive.js';
 
 const saveStateEl = document.getElementById('saveState');
+const statusDotEl = document.getElementById('statusDot');
 const syncBtn = document.getElementById('syncBtn');
 const pullBtn = document.getElementById('pullBtn');
 const saveBtn = document.getElementById('saveBtn');
@@ -12,18 +13,18 @@ function paintSaveState() {
   if (!saveStateEl) return;
   if (gd.drive.busy) {
     saveStateEl.textContent = gd.drive.status;
-    saveStateEl.className = 'save-state';
+    if (statusDotEl) statusDotEl.className = 'status-dot dirty';
     return;
   }
   if (state.dirty) {
-    saveStateEl.textContent = '저장 대기 중';
-    saveStateEl.className = 'save-state dirty';
+    saveStateEl.textContent = '자동 저장 대기 중…';
+    if (statusDotEl) statusDotEl.className = 'status-dot dirty';
   } else if (gd.drive.fileId) {
-    saveStateEl.textContent = '구글 드라이브 저장됨';
-    saveStateEl.className = 'save-state saved';
+    saveStateEl.textContent = '구글 드라이브 실시간 동기화됨';
+    if (statusDotEl) statusDotEl.className = 'status-dot';
   } else {
-    saveStateEl.textContent = state.fileHandle ? '로컬 파일 저장됨' : '기기에 임시 저장됨';
-    saveStateEl.className = 'save-state saved';
+    saveStateEl.textContent = state.fileHandle ? '로컬 파일 연결됨' : '기기 임시 보관 (드라이브 미연결)';
+    if (statusDotEl) statusDotEl.className = 'status-dot';
   }
 }
 
@@ -49,16 +50,16 @@ function scheduleDrivePush() {
   }, 3000);
 }
 
-// 상단 탭 전환
-document.querySelectorAll('#tabs .tab').forEach((btn) => {
+// 데스크톱 상단 탭 & 모바일 하단 탭 모두 바인딩
+document.querySelectorAll('#topTabs [data-view], #bottomTabs [data-view]').forEach((btn) => {
   btn.addEventListener('click', () => {
     state.ui.view = btn.dataset.view;
     saveUI();
     render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   });
 });
 
-// 동기화(권한 재연결) 버튼
 if (syncBtn) {
   syncBtn.addEventListener('click', async () => {
     try {
@@ -75,7 +76,6 @@ if (syncBtn) {
   });
 }
 
-// 새로고침(풀) 버튼
 if (pullBtn) {
   pullBtn.addEventListener('click', async () => {
     try {
@@ -87,7 +87,6 @@ if (pullBtn) {
   });
 }
 
-// 수동 저장 버튼
 if (saveBtn) {
   saveBtn.addEventListener('click', async () => {
     try {
@@ -115,7 +114,6 @@ gd.onDriveChange(() => {
   paintSyncBtn();
 });
 
-// 앱이 다시 화면 앞으로 올라올 때 최신 내용 확인
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && gd.drive.fileId) {
     paintSyncBtn();
@@ -125,7 +123,13 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-// 초기 구동
+// 발열 탭 열람 중일 때 30초마다 남은 카운트다운(분) 갱신 (단, 사용자가 입력칸에 포커스 중이면 방해하지 않음)
+setInterval(() => {
+  if (state.ui.view === 'fever' && !document.activeElement?.matches('input, select, textarea')) {
+    render();
+  }
+}, 30000);
+
 (async function init() {
   gd.preload();
   gd.restoreFile();
