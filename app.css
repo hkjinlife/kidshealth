@@ -286,6 +286,22 @@ h3 { font-size: 12.5px; margin: 0; font-weight: 800; color: var(--text-3); lette
 .fstat-val { font-size: 16px; font-weight: 900; margin-top: 2px; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
 .fstat-sub { font-size: 10.5px; color: var(--text-3); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+.med-live-bar {
+  margin-top: 7px; padding: 8px 11px; border-radius: 13px; border: 1px solid transparent;
+  display: flex; flex-direction: column; gap: 3px; font-size: 12px;
+}
+.med-live-bar.is-caution { border-color: color-mix(in srgb, var(--warn) 50%, transparent); }
+.med-live-bar.is-limit { border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+.med-live-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.med-live-quota {
+  font-size: 11px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.med-live-sub {
+  font-size: 11.5px; font-weight: 800; line-height: 1.35;
+}
+
 .flog-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .flog-row {
   width: 100%; border: 1px solid var(--border); background: var(--subtle); color: var(--text-1);

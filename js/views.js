@@ -374,9 +374,12 @@ function renderHome() {
   allKids.forEach((c) => {
     const fSum = analyzeFeverSummary(c.id, state.data.feverLogs);
     const wKg = latestWeightKg(c.id) || 10;
-    const mSum = analyzeMedicationStatus(c.id, state.data.medLogs, wKg);
+    const mSum = analyzeMedicationStatus(c.id, state.data.medLogs, wKg, Date.now(), c.birthDate, todayIso);
     const recentTemp = fSum.latest && (Date.now() - fSum.latest.ms < 24 * 3600000);
     if (recentTemp || mSum.hasRecent) {
+      const crossNote = mSum.last
+        ? (mSum.crossReady ? '교차 가능' : (mSum.crossCaution ? '교차 주의가능(4h경과)' : `교차 ${mSum.crossRemainLabel}`))
+        : '';
       parts.push(`
         <button type="button" class="alert-banner ${fSum.latest?.tempC >= 38.0 ? 'danger' : 'info'}"
           style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;text-align:left;"
@@ -384,7 +387,7 @@ function renderHome() {
           <span>
             🌡️ <b>${esc(c.shortName)}</b>
             ${recentTemp ? ` ${fSum.latest.tempC.toFixed(1)}°C (${esc(fSum.latestElapsed)})` : ''}
-            ${mSum.last && mSum.crossRemainLabel ? ` · ${esc(mSum.last.productName)} ${esc(mSum.elapsedLabel)} (교차 ${esc(mSum.crossRemainLabel)})` : ''}
+            ${mSum.last ? ` · ${esc(mSum.last.productName)} ${esc(mSum.elapsedLabel)} (${esc(crossNote)})` : ''}
             ${mSum.nose?.hasRecent ? ` · 노즈에스 ${esc(mSum.nose.elapsedLabel)}` : ''}
           </span>
           <span class="badge badge-rose">열기 ›</span>
@@ -1047,7 +1050,7 @@ function renderFever() {
   const ageM = ageMonthsOn(child.birthDate, todayIso);
 
   const fSum = analyzeFeverSummary(child.id, state.data.feverLogs);
-  const mSum = analyzeMedicationStatus(child.id, state.data.medLogs, currentWeight);
+  const mSum = analyzeMedicationStatus(child.id, state.data.medLogs, currentWeight, Date.now(), child.birthDate, todayIso);
   const doses = ANTIPYRETICS.map((sp) => calcDrugDose(sp, currentWeight, child.birthDate, todayIso));
 
   const timeline = [
@@ -1067,13 +1070,32 @@ function renderFever() {
   const tempSubTxt = fSum.latest ? fSum.latestElapsed : '기록 없음';
   const tempTone = fSum.latest?.tempC >= 38.0 ? 'tone-orange' : '';
 
-  const crossValTxt = mSum.last ? (mSum.crossReady ? '가능' : mSum.crossRemainLabel.replace(' 남음', '')) : '-';
-  const crossSubTxt = mSum.last ? `${mSum.crossTimeLabel}~ ${mSum.last.group === 'APAP' ? '파랑/보라' : '빨강'}` : '투약 없음';
+  const crossValTxt = mSum.last
+    ? (mSum.crossReady ? '가능' : (mSum.crossCaution ? '⚠️ 주의가능' : mSum.crossRemainLabel.replace(' 남음', '')))
+    : '-';
+  const crossSubTxt = mSum.last
+    ? (mSum.crossCaution
+      ? `4h경과 · 권장 ${mSum.crossTimeLabel}~`
+      : `${mSum.crossTimeLabel}~ ${mSum.last.group === 'APAP' ? '파랑/보라' : '빨강'}`)
+    : '투약 없음';
   const crossTone = mSum.last ? (mSum.crossReady ? 'tone-good' : 'tone-warn') : '';
 
-  const sameValTxt = mSum.last ? (mSum.sameReady ? '가능' : mSum.sameRemainLabel.replace(' 남음', '')) : '-';
-  const sameSubTxt = mSum.last ? `${mSum.sameTimeLabel}~ 동일약` : `+4~6시간`;
-  const sameTone = mSum.last && mSum.sameReady ? 'tone-good' : '';
+  const isLastNsaid = mSum.last && mSum.spec?.group === 'NSAID';
+  const sameLblTxt = isLastNsaid ? '🔁 동일(6h권장)' : '🔁 동일계열';
+  const sameValTxt = mSum.last
+    ? (mSum.sameReady ? '가능' : (mSum.sameCaution ? '⚠️ 주의가능' : mSum.sameRemainLabel.replace(' 남음', '')))
+    : '-';
+  const sameSubTxt = mSum.last
+    ? (mSum.sameReady
+      ? `${mSum.spec.sameIntervalHours}시간 간격 충족`
+      : (mSum.sameCaution
+        ? `4h경과 · 권장 ${mSum.sameTimeLabel}~`
+        : (isLastNsaid ? `권장 ${mSum.sameTimeLabel}~ (최소4h ${mSum.sameMinTimeLabel})` : `${mSum.sameTimeLabel}~ 동일약`)))
+    : '빨강4h · 파랑/보라6h';
+  const sameTone = mSum.last ? (mSum.sameReady ? 'tone-good' : (mSum.sameCaution ? 'tone-warn' : '')) : '';
+  const sameValColor = mSum.last
+    ? (mSum.sameReady ? 'var(--good)' : (mSum.sameCaution ? 'var(--warn)' : 'var(--text-1)'))
+    : 'var(--text-3)';
 
   parts.push(`
     <section class="card">
@@ -1089,8 +1111,8 @@ function renderFever() {
           <div class="fstat-sub">${esc(crossSubTxt)}</div>
         </div>
         <div class="fstat-tile ${sameTone}">
-          <div class="fstat-lbl">🔁 동일계열</div>
-          <div class="fstat-val">${esc(sameValTxt)}</div>
+          <div class="fstat-lbl">${esc(sameLblTxt)}</div>
+          <div class="fstat-val" style="color:${sameValColor}">${esc(sameValTxt)}</div>
           <div class="fstat-sub">${esc(sameSubTxt)}</div>
         </div>
       </div>
@@ -1099,34 +1121,110 @@ function renderFever() {
         const dot = ap.drugKey === 'apap' ? '🔴' : (ap.drugKey === 'ibu' ? '🔵' : '🟣');
         const bg = ap.drugKey === 'apap' ? 'var(--rose-soft)' : (ap.drugKey === 'ibu' ? 'var(--brand-soft)' : 'var(--purple-soft)');
         const col = ap.drugKey === 'apap' ? 'var(--rose)' : (ap.drugKey === 'ibu' ? 'var(--brand)' : 'var(--purple)');
+        const quotaTxt = ap.mixedNsaid24
+          ? `24h NSAID ${ap.count24}/${ap.maxDoses}회 (${ap.groupPct24}%)`
+          : `24h ${ap.count24}/${ap.maxDoses}회 (${ap.drugMl24}/${ap.maxDailyMl}mL)`;
+        let timerHtml = '';
+        let timerColor = col;
+        if (ap.limitReached) {
+          timerColor = 'var(--bad)';
+          timerHtml = '🚨 24시간 최대 복용 한도 도달 (추가 투여 전 진료 권장)';
+        } else if (ap.sameReady) {
+          timerColor = 'var(--good)';
+          timerHtml = `✅ 동일계열 재복용 가능 (${ap.sameIntervalHours}시간 권장간격 충족)`;
+        } else if (ap.sameCaution) {
+          timerColor = 'var(--warn)';
+          timerHtml = `⚠️ 4시간 경과 · 상황에 따라 투여 가능 (권장 6시간까지 ${esc(ap.sameRemainLabel)} · ${esc(ap.sameTimeLabel)}~)`;
+        } else if (ap.group === 'NSAID') {
+          timerHtml = `⏳ 권장 6시간까지 ${esc(ap.sameRemainLabel)} (${esc(ap.sameTimeLabel)}~) · 최소 4시간 ${esc(ap.minTimeLabel)}~`;
+        } else {
+          timerHtml = `⏳ 다음 복용까지 ${esc(ap.sameRemainLabel)} (${esc(ap.sameTimeLabel)}~)`;
+        }
+        const barCls = ap.limitReached ? 'is-limit' : (ap.sameCaution ? 'is-caution' : '');
         return `
-          <div style="margin-top:7px;padding:7px 11px;border-radius:12px;background:${bg};display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;">
-            <span>${dot} <b>${esc(ap.productName)} ${ap.doseMl}mL</b> · <b style="color:${col};">${esc(ap.elapsedLabel)}</b> <span class="muted">(${esc(ap.atHm)} 복용)</span></span>
-            <span style="font-weight:800;color:${ap.sameReady ? 'var(--good)' : col};">
-              ${ap.sameReady ? '동일약 재복용 가능' : `동일약 ${esc(ap.sameRemainLabel)} (${esc(ap.sameTimeLabel)}~)`}
-            </span>
+          <div class="med-live-bar ${barCls}" style="background:${bg};">
+            <div class="med-live-top">
+              <span>${dot} <b>${esc(ap.productName)} ${ap.doseMl}mL</b> · <b style="color:${col};">${esc(ap.elapsedLabel)}</b> <span class="muted">(${esc(ap.atHm)})</span></span>
+              <span class="med-live-quota" style="color:${ap.limitReached ? 'var(--bad)' : 'var(--text-2)'};">${esc(quotaTxt)}</span>
+            </div>
+            <div class="med-live-sub" style="color:${timerColor};">${timerHtml}</div>
           </div>
         `;
       }).join('')}
 
       ${mSum.nose?.hasRecent ? `
-        <div style="margin-top:7px;padding:7px 11px;border-radius:12px;background:var(--good-soft);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;">
-          <span>🟢 <b>${esc(mSum.nose.last.productName || '콜대원 노즈에스')} ${mSum.nose.last.doseMl}mL</b> · <b style="color:var(--good);">${esc(mSum.nose.elapsedLabel)}</b> <span class="muted">(${esc(mSum.nose.atHm)} 복용)</span></span>
-          <span style="font-weight:800;color:${mSum.nose.count24 >= 4 ? 'var(--bad)' : 'var(--good)'};">
-            ${mSum.nose.sameReady ? '다음 복용 가능' : `다음 ${esc(mSum.nose.sameRemainLabel)} (${esc(mSum.nose.sameTimeLabel)}~)`} · 24h ${mSum.nose.count24}/4회
-          </span>
+        <div class="med-live-bar ${mSum.nose.limitReached ? 'is-limit' : ''}" style="background:var(--good-soft);">
+          <div class="med-live-top">
+            <span>🟢 <b>${esc(mSum.nose.last.productName || '콜대원 노즈에스')} ${mSum.nose.last.doseMl}mL</b> · <b style="color:var(--good);">${esc(mSum.nose.elapsedLabel)}</b> <span class="muted">(${esc(mSum.nose.atHm)})</span></span>
+            <span class="med-live-quota" style="color:${mSum.nose.limitReached ? 'var(--bad)' : 'var(--text-2)'};">
+              24h ${mSum.nose.count24}/4회 (${mSum.nose.ml24}/${mSum.nose.maxDailyMl}mL)
+            </span>
+          </div>
+          <div class="med-live-sub" style="color:${mSum.nose.limitReached ? 'var(--bad)' : 'var(--good)'};">
+            ${mSum.nose.limitReached
+              ? '🚨 24시간 최대 복용 한도(4회) 도달'
+              : (mSum.nose.sameReady
+                ? '✅ 다음 복용 가능 (4시간 경과)'
+                : `⏳ 다음 복용까지 ${esc(mSum.nose.sameRemainLabel)} (${esc(mSum.nose.sameTimeLabel)}~)`)}
+          </div>
         </div>
       ` : ''}
 
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;">
+      ${mSum.forbiddenNotice ? `
+        <div style="margin-top:7px;font-size:11.5px;font-weight:750;color:var(--bad);">
+          ⚠️ 파랑(부루펜·이부펜)과 보라(맥시부펜)는 같은 계열이므로 서로 교차복용하지 마세요.
+        </div>
+      ` : ''}
+    </section>
+  `);
+
+  // 2순위: 타이머 바로 아래 원터치 빠른 기록 5타일 (체온 + 해열제 3종 + 콜대원 노즈에스)
+  const dApap = doses.find((d) => d.key === 'apap');
+  const dIbu = doses.find((d) => d.key === 'ibu');
+  const dDex = doses.find((d) => d.key === 'dex');
+  const dNose = doses.find((d) => d.key === 'nose_s');
+
+  parts.push(`
+    <section class="card">
+      <div class="card-head" style="margin-bottom:9px;">
+        <span style="font-size:13px;font-weight:800;">➕ 빠른 기록 (${currentWeight}kg)</span>
+        <button type="button" class="btn btn-sm btn-quiet" style="color:var(--brand);padding:2px 6px;" id="openDoseGuideBtn">ⓘ 용량·24h 한도</button>
+      </div>
+
+      <div class="quick-med-5">
+        <button type="button" class="qmed-btn temp" id="openTempSheetBtn">
+          <span class="qmed-top">🌡️ 체온</span>
+          <span class="qmed-lbl">체온 기록</span>
+        </button>
+        <button type="button" class="qmed-btn apap" data-open-med="apap">
+          <span class="qmed-top">🔴 ${dApap.ageAllowed ? `${dApap.recMl}mL` : '주의'}</span>
+          <span class="qmed-lbl">챔프·타이레놀</span>
+        </button>
+        <button type="button" class="qmed-btn ibu" data-open-med="ibu">
+          <span class="qmed-top">🔵 ${dIbu.ageAllowed ? `${dIbu.recMl}mL` : '6m미만'}</span>
+          <span class="qmed-lbl">부루펜·파랑</span>
+        </button>
+        <button type="button" class="qmed-btn dex" data-open-med="dex">
+          <span class="qmed-top">🟣 ${dDex.ageAllowed ? `${dDex.recMl}mL` : '6m미만'}</span>
+          <span class="qmed-lbl">맥시부펜</span>
+        </button>
+        <button type="button" class="qmed-btn nose" data-open-med="nose_s">
+          <span class="qmed-top">🟢 ${dNose.ageAllowed ? `${dNose.recMl}mL` : '2세미만'}</span>
+          <span class="qmed-lbl">콜대원 노즈에스</span>
+        </button>
+      </div>
+    </section>
+  `);
+
+  // 3순위: 최근 열·투약 내역 리스트 (클릭 수정 + PDF 출력)
+  parts.push(`
+    <section class="card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-          <span style="font-size:12.5px;font-weight:800;color:var(--text-2);">📋 최근 열·투약 내역 (${timeline.length})</span>
+          <span style="font-size:13px;font-weight:800;color:var(--text-1);">📋 최근 열·투약 내역 (${timeline.length})</span>
           <span class="muted">눌러서 수정</span>
         </div>
-        <div style="display:flex;align-items:center;gap:6px;">
-          ${mSum.forbiddenNotice ? `<span class="badge badge-bad">⚠️ 파랑·보라 교차금지</span>` : ''}
-          <button type="button" class="btn btn-sm" id="feverPdfExportBtn">📄 PDF</button>
-        </div>
+        <button type="button" class="btn btn-sm" id="feverPdfExportBtn">📄 PDF</button>
       </div>
 
       ${timeline.length === 0
@@ -1175,44 +1273,6 @@ function renderFever() {
     </section>
   `);
 
-  // 2순위 바로 아래: 원터치 빠른 기록 5타일 (체온 + 해열제 3종 + 콜대원 노즈에스)
-  const dApap = doses.find((d) => d.key === 'apap');
-  const dIbu = doses.find((d) => d.key === 'ibu');
-  const dDex = doses.find((d) => d.key === 'dex');
-  const dNose = doses.find((d) => d.key === 'nose_s');
-
-  parts.push(`
-    <section class="card">
-      <div class="card-head" style="margin-bottom:9px;">
-        <span style="font-size:13px;font-weight:800;">➕ 빠른 기록 (${currentWeight}kg)</span>
-        <button type="button" class="btn btn-sm btn-quiet" style="color:var(--brand);padding:2px 6px;" id="openDoseGuideBtn">ⓘ 용량·24h 한도</button>
-      </div>
-
-      <div class="quick-med-5">
-        <button type="button" class="qmed-btn temp" id="openTempSheetBtn">
-          <span class="qmed-top">🌡️ 체온</span>
-          <span class="qmed-lbl">체온 기록</span>
-        </button>
-        <button type="button" class="qmed-btn apap" data-open-med="apap">
-          <span class="qmed-top">🔴 ${dApap.ageAllowed ? `${dApap.recMl}mL` : '주의'}</span>
-          <span class="qmed-lbl">챔프·타이레놀</span>
-        </button>
-        <button type="button" class="qmed-btn ibu" data-open-med="ibu">
-          <span class="qmed-top">🔵 ${dIbu.ageAllowed ? `${dIbu.recMl}mL` : '6m미만'}</span>
-          <span class="qmed-lbl">부루펜·파랑</span>
-        </button>
-        <button type="button" class="qmed-btn dex" data-open-med="dex">
-          <span class="qmed-top">🟣 ${dDex.ageAllowed ? `${dDex.recMl}mL` : '6m미만'}</span>
-          <span class="qmed-lbl">맥시부펜</span>
-        </button>
-        <button type="button" class="qmed-btn nose" data-open-med="nose_s">
-          <span class="qmed-top">🟢 ${dNose.ageAllowed ? `${dNose.recMl}mL` : '2세미만'}</span>
-          <span class="qmed-lbl">콜대원 노즈에스</span>
-        </button>
-      </div>
-    </section>
-  `);
-
   // 3순위: 최근 48시간 내 체온 기록이 있을 때만 컴팩트 추이 그래프 표시
   if (fSum.recent48.length > 0) {
     parts.push(`
@@ -1240,7 +1300,7 @@ function renderFever() {
   appEl.querySelectorAll('[data-open-med]').forEach((btn) => {
     btn.onclick = () => {
       const d = doses.find((x) => x.key === btn.dataset.openMed);
-      if (d) openQuickMedSheet(child, d, currentWeight);
+      if (d) openQuickMedSheet(child, d, currentWeight, mSum);
     };
   });
 
@@ -1366,8 +1426,9 @@ function openTempInputSheet(child) {
   };
 }
 
-function openQuickMedSheet(child, doseObj, currentWeight) {
+function openQuickMedSheet(child, doseObj, currentWeight, mSum = null) {
   const isNose = doseObj.key === 'nose_s' || doseObj.group === 'RHINITIS';
+  const isNsaid = doseObj.group === 'NSAID';
   if (!doseObj.ageAllowed && !isNose) {
     showSheet(
       `⚠️ ${esc(doseObj.shortName)} 연령 주의`,
@@ -1398,13 +1459,45 @@ function openQuickMedSheet(child, doseObj, currentWeight) {
     addChip(`최대 ${doseObj.maxMl}mL`, doseObj.maxMl);
   }
 
+  const maxDoses = doseObj.maxDailyDoses || (doseObj.group === 'APAP' ? 5 : 4);
   const subtitleTxt = isNose
-    ? `${currentWeight}kg 기준 1회 권장 ${doseObj.recMl}mL (4~6시간 간격 · 24시간 최대 4회 · 해열성분 없음)`
-    : `${currentWeight}kg 기준 권장 ${doseObj.recMl}mL (허용 ${doseObj.minMl}~${doseObj.maxMl}mL · 일 최대 ${doseObj.maxDailyMl}mL)`;
+    ? `${currentWeight}kg 기준 1회 권장 ${doseObj.recMl}mL · 4~6시간 간격 · 24h 최대 4회 (${doseObj.maxDailyMl}mL)`
+    : `${currentWeight}kg 기준 권장 ${doseObj.recMl}mL (허용 ${doseObj.minMl}~${doseObj.maxMl}mL) · 24h 최대 ${maxDoses}회 (${doseObj.maxDailyMl}mL)`;
 
+  const intervalTxt = isNsaid ? '권장 6시간 간격 (4h 경과 시 주의 가능)' : '4~6시간 간격';
   const defaultHintTxt = isNose
-    ? `1회 정량 ${doseObj.recMl}mL (24시간 최대 4회/${doseObj.maxDailyMl}mL · 다른 감기약 중복 주의)`
-    : `1회 허용 범위 ${doseObj.minMl}~${doseObj.maxMl}mL (일 최대 ${doseObj.maxDailyMl}mL)`;
+    ? `1회 정량 ${doseObj.recMl}mL · 24시간 최대 4회(${doseObj.maxDailyMl}mL) · 다른 감기약 중복 주의`
+    : `1회 허용 ${doseObj.minMl}~${doseObj.maxMl}mL · ${intervalTxt} · 하루 최대 ${maxDoses}회(${doseObj.maxDailyMl}mL)`;
+
+  // 실시간 복용 간격 및 24시간 최대 한도 주의 배너
+  let statusBannerHtml = '';
+  if (mSum) {
+    if (isNose && mSum.nose) {
+      if (mSum.nose.limitReached) {
+        statusBannerHtml = `<div class="alert-banner danger" style="margin-bottom:10px;">🚨 최근 24시간 이미 ${mSum.nose.count24}/4회(${mSum.nose.ml24}/${mSum.nose.maxDailyMl}mL) 복용하여 하루 최대 한도에 도달했습니다.</div>`;
+      } else if (mSum.nose.hasRecent && !mSum.nose.sameReady) {
+        statusBannerHtml = `<div class="alert-banner warn" style="margin-bottom:10px;">⏳ 직전 복용 후 ${esc(mSum.nose.elapsedLabel)}입니다. 다음 권장 시각은 ${esc(mSum.nose.sameTimeLabel)} (${esc(mSum.nose.sameRemainLabel)})입니다.</div>`;
+      }
+    } else if (!isNose) {
+      const sameGrp = (mSum.activeAntipyretics || []).find((a) => a.group === doseObj.group);
+      const grpCount = doseObj.group === 'APAP' ? (mSum.apapCount24 || 0) : (mSum.nsaidCount24 || 0);
+      const grpPct = doseObj.group === 'APAP' ? (mSum.apapPct || 0) : (mSum.nsaidPct || 0);
+      const crossWait = mSum.last && mSum.spec?.group !== doseObj.group
+        && (Date.now() < mSum.last.ms + (mSum.spec?.crossIntervalHours || 2) * 3600 * 1000);
+
+      if (grpCount >= maxDoses || grpPct >= 100) {
+        statusBannerHtml = `<div class="alert-banner danger" style="margin-bottom:10px;">🚨 최근 24시간 ${doseObj.group === 'APAP' ? '아세트아미노펜' : '브루펜 계열(NSAID)'} 최대 복용 한도(${grpCount}/${maxDoses}회 · ${grpPct}%)에 도달했습니다. 추가 투여 전 진료를 권장합니다.</div>`;
+      } else if (crossWait) {
+        statusBannerHtml = `<div class="alert-banner danger" style="margin-bottom:10px;">🚨 직전 ${esc(mSum.last.productName)} 복용 후 ${esc(mSum.elapsedLabel)}입니다. 교차복용 최소 2시간(${esc(mSum.crossTimeLabel)}~) 전입니다.</div>`;
+      } else if (sameGrp && !sameGrp.sameReady) {
+        if (sameGrp.sameCaution) {
+          statusBannerHtml = `<div class="alert-banner warn" style="margin-bottom:10px;">⚠️ 직전 ${esc(sameGrp.productName)} 복용 후 <b>${esc(sameGrp.elapsedLabel)}</b>입니다. 기본 6시간 간격(${esc(sameGrp.sameTimeLabel)}~)을 권장하나, 4시간이 지나 고열 지속 등 상황에 따라 투여할 수 있습니다.</div>`;
+        } else {
+          statusBannerHtml = `<div class="alert-banner danger" style="margin-bottom:10px;">🚨 직전 ${esc(sameGrp.productName)} 복용 후 <b>${esc(sameGrp.elapsedLabel)}</b>입니다. ${isNsaid ? `최소 4시간(${esc(sameGrp.minTimeLabel)}~) · 권장 6시간(${esc(sameGrp.sameTimeLabel)}~)` : `최소 4시간(${esc(sameGrp.sameTimeLabel)}~)`} 간격을 확인해 주세요.</div>`;
+        }
+      }
+    }
+  }
 
   showSheet(
     `${dot} ${esc(child.shortName)} · ${esc(doseObj.shortName)}`,
@@ -1415,6 +1508,7 @@ function openQuickMedSheet(child, doseObj, currentWeight) {
           ⚠️ 식약처 기준 만 2세(24개월) 미만은 원칙적으로 임의 투여하지 않습니다. 의사 처방 용량이 있는 경우에만 아래에 입력해 주세요.
         </div>
       ` : ''}
+      ${statusBannerHtml}
       <form id="directMedForm">
         <label class="field">실제 먹인 용량 (mL)
           <input type="number" step="0.1" min="0.1" max="50" inputmode="decimal" id="qmMl"
@@ -1455,9 +1549,13 @@ function openQuickMedSheet(child, doseObj, currentWeight) {
       return;
     }
     if (isNose) {
+      const nextNoseMl = Number(((mSum?.nose?.ml24 || 0) + v).toFixed(1));
       if (v > doseObj.maxMl) {
         hintEl.style.color = 'var(--bad)';
         hintEl.textContent = `⚠️ 입력량 ${v}mL가 연령·체중 기준 1회 정량(${doseObj.maxMl}mL)을 초과합니다.`;
+      } else if (nextNoseMl > doseObj.maxDailyMl) {
+        hintEl.style.color = 'var(--bad)';
+        hintEl.textContent = `⚠️ 이번 복용 시 24시간 누적량(${nextNoseMl}mL)이 일일 최대 한도(${doseObj.maxDailyMl}mL)를 초과합니다.`;
       } else {
         hintEl.style.color = 'var(--text-2)';
         hintEl.textContent = `입력 용량 ${v}mL (슈도에페드린 ${(v * 3).toFixed(1)}mg · 클로르페니라민 ${(v * 0.2).toFixed(1)}mg)`;
@@ -1465,9 +1563,17 @@ function openQuickMedSheet(child, doseObj, currentWeight) {
       return;
     }
     const mg = Math.round(v * doseObj.concMgPerMl);
+    const nextApapMl = Number(((mSum?.apapMl24 || 0) + v).toFixed(1));
+    const nextNsaidPct = Math.round((mSum?.nsaidPct || 0) + ((v * doseObj.concMgPerMl) / (doseObj.maxDailyMg || 1000)) * 100);
     if (v > doseObj.maxMl) {
       hintEl.style.color = 'var(--bad)';
       hintEl.textContent = `⚠️ 입력량 ${v}mL(${mg}mg)가 체중 기준 1회 최대량(${doseObj.maxMl}mL)을 초과합니다.`;
+    } else if (doseObj.group === 'APAP' && nextApapMl > doseObj.maxDailyMl) {
+      hintEl.style.color = 'var(--bad)';
+      hintEl.textContent = `⚠️ 이번 복용 시 24시간 누적량(${nextApapMl}mL)이 일일 최대량(${doseObj.maxDailyMl}mL)을 초과합니다.`;
+    } else if (doseObj.group === 'NSAID' && nextNsaidPct > 100) {
+      hintEl.style.color = 'var(--bad)';
+      hintEl.textContent = `⚠️ 이번 복용 시 24시간 브루펜 계열 누적량(${nextNsaidPct}%)이 일일 최대 한도를 초과합니다.`;
     } else {
       hintEl.style.color = 'var(--text-2)';
       hintEl.textContent = `입력 용량 ${v}mL (${mg}mg) · 허용 범위 내`;
@@ -1527,24 +1633,24 @@ function openDoseGuideSheet(child, currentWeight, doses, mSum) {
       <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">
         <div style="padding:9px 12px;border-radius:12px;border:1px solid var(--border);">
           <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:750;">
-            <span>🔴 아세트아미노펜 24시간 누적 (${mSum.apap24Mg}mg)</span>
-            <span>${mSum.apapPct}%</span>
+            <span>🔴 아세트아미노펜 24시간 (최대 5회)</span>
+            <span>${mSum.apapCount24 || 0}/5회 (${mSum.apapMl24 || 0}/${mSum.apapMaxDailyMl || '-'}mL · ${mSum.apapPct}%)</span>
           </div>
-          <div class="gauge-bar"><i style="width:${Math.min(100, mSum.apapPct)}%;background:${mSum.apapPct >= 85 ? 'var(--bad)' : 'var(--rose)'}"></i></div>
+          <div class="gauge-bar"><i style="width:${Math.min(100, Math.max(mSum.apapPct, ((mSum.apapCount24 || 0) / 5) * 100))}%;background:${(mSum.apapPct >= 85 || (mSum.apapCount24 || 0) >= 5) ? 'var(--bad)' : 'var(--rose)'}"></i></div>
         </div>
         <div style="padding:9px 12px;border-radius:12px;border:1px solid var(--border);">
           <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:750;">
-            <span>🔵🟣 이부·덱시부(NSAID) 24시간 누적</span>
-            <span>${mSum.nsaidPct}%</span>
+            <span>🔵🟣 브루펜·맥시부펜(NSAID) 24시간 (최대 4회)</span>
+            <span>${mSum.nsaidCount24 || 0}/4회 (누적 ${mSum.nsaidPct}%)</span>
           </div>
-          <div class="gauge-bar"><i style="width:${Math.min(100, mSum.nsaidPct)}%;background:${mSum.nsaidPct >= 85 ? 'var(--bad)' : 'var(--brand)'}"></i></div>
+          <div class="gauge-bar"><i style="width:${Math.min(100, Math.max(mSum.nsaidPct, ((mSum.nsaidCount24 || 0) / 4) * 100))}%;background:${(mSum.nsaidPct >= 85 || (mSum.nsaidCount24 || 0) >= 4) ? 'var(--bad)' : 'var(--brand)'}"></i></div>
         </div>
         <div style="padding:9px 12px;border-radius:12px;border:1px solid var(--border);">
           <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:750;">
-            <span>🟢 콜대원 노즈에스 24시간 복용 횟수 (최대 4회)</span>
-            <span>${mSum.nose?.count24 || 0} / 4회 (${mSum.nose?.ml24 || 0}mL)</span>
+            <span>🟢 콜대원 노즈에스 24시간 (최대 4회)</span>
+            <span>${mSum.nose?.count24 || 0}/4회 (${mSum.nose?.ml24 || 0}/${mSum.nose?.maxDailyMl || 20}mL)</span>
           </div>
-          <div class="gauge-bar"><i style="width:${Math.min(100, ((mSum.nose?.count24 || 0) / 4) * 100)}%;background:${(mSum.nose?.count24 || 0) >= 4 ? 'var(--bad)' : 'var(--good)'}"></i></div>
+          <div class="gauge-bar"><i style="width:${Math.min(100, ((mSum.nose?.count24 || 0) / 4) * 100)}%;background:${mSum.nose?.limitReached ? 'var(--bad)' : 'var(--good)'}"></i></div>
         </div>
       </div>
 
@@ -1557,9 +1663,13 @@ function openDoseGuideSheet(child, currentWeight, doses, mSum) {
               1회 정량 <b>${d.recMl}mL</b> · 24시간 최대 4회(${d.maxDailyMl}mL) · 4~6시간 간격 (만 2세 이상)
             </div>`;
           }
+          const intvNote = d.group === 'NSAID'
+            ? '기본 6시간 권장 (4시간 경과 시 상황에 따라 가능)'
+            : '4~6시간 간격';
           return `<div style="padding:9px 11px;border-radius:12px;background:var(--subtle);">
             <b>${dot} ${esc(d.shortName)}</b> (${d.concMgPerMl}mg/mL)<br>
-            권장 <b>${d.recMl}mL</b> · 허용 ${d.minMl}~${d.maxMl}mL · 일 최대 ${d.maxDailyMl}mL (${d.sameIntervalHours}시간 간격)
+            1회 권장 <b>${d.recMl}mL</b> (허용 ${d.minMl}~${d.maxMl}mL) · 24시간 최대 ${d.maxDailyDoses}회(${d.maxDailyMl}mL)<br>
+            <span class="muted">${intvNote}</span>
           </div>`;
         }).join('')}
         <div class="muted">⚠️ 파랑(이부프로펜)과 보라(덱시부프로펜)는 같은 NSAID 계열이므로 서로 교차복용하지 마세요.</div>

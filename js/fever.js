@@ -17,9 +17,11 @@ export const ANTIPYRETICS = [
     maxDailyMgKg: 75,
     maxDailyMgAbs: 4000,
     sameIntervalHours: 4,
+    minSameIntervalHours: 4,
     crossIntervalHours: 2,
+    maxDailyDoses: 5,
     minAgeMonths: 4,
-    note: '4~6시간 간격, 하루 최대 5회 (75mg/kg/일 이내)',
+    note: '4~6시간 간격, 24시간 최대 5회 (75mg/kg/일 이내)',
   },
   {
     key: 'ibu',
@@ -36,9 +38,11 @@ export const ANTIPYRETICS = [
     maxDailyMgKg: 40,
     maxDailyMgAbs: 2400,
     sameIntervalHours: 6,
+    minSameIntervalHours: 4,
     crossIntervalHours: 2,
+    maxDailyDoses: 4,
     minAgeMonths: 6,
-    note: '6~8시간 간격 (생후 6개월 이상). 맥시부펜과 교차복용 금지!',
+    note: '기본 6시간 간격 권장 (4시간 경과 시 상황에 따라 가능), 24시간 최대 4회. 맥시부펜과 교차 금지!',
   },
   {
     key: 'dex',
@@ -56,10 +60,12 @@ export const ANTIPYRETICS = [
     maxMgKg: 7,
     maxDailyMgKg: 28,
     maxDailyMgAbs: 1200,
-    sameIntervalHours: 4,
+    sameIntervalHours: 6,
+    minSameIntervalHours: 4,
     crossIntervalHours: 2,
+    maxDailyDoses: 4,
     minAgeMonths: 6,
-    note: '4~6시간 간격 (생후 6개월 이상). 부루펜·이부펜과 교차복용 금지!',
+    note: '기본 6시간 간격 권장 (4시간 경과 시 상황에 따라 가능), 24시간 최대 4회. 부루펜·이부펜과 교차 금지!',
   },
   {
     key: 'nose_s',
@@ -74,6 +80,7 @@ export const ANTIPYRETICS = [
     defaultProduct: '콜대원 노즈에스',
     concMgPerMl: 3, // 슈도에페드린염산염 15mg/5mL (클로르페니라민말레산염 1mg/5mL 복합)
     sameIntervalHours: 4,
+    minSameIntervalHours: 4,
     crossIntervalHours: 0,
     maxDailyDoses: 4,
     minAgeMonths: 24, // 식약처 기준 만 2세 미만 원칙적 투여 금지 (필요 시 의사 진료)
@@ -117,6 +124,8 @@ export function calcDrugDose(spec, weightKg, childBirthDate, todayIso) {
       recMg: Math.round(recMl * spec.concMgPerMl),
       maxDailyMg,
       maxDailyMl,
+      maxDailyDoses: spec.maxDailyDoses || 4,
+      minSameIntervalHours: spec.minSameIntervalHours || spec.sameIntervalHours,
     };
   }
 
@@ -139,6 +148,8 @@ export function calcDrugDose(spec, weightKg, childBirthDate, todayIso) {
     recMg: Math.round(recMl * spec.concMgPerMl),
     maxDailyMg: Math.round(maxDailyMg),
     maxDailyMl: Number(maxDailyMl.toFixed(1)),
+    maxDailyDoses: spec.maxDailyDoses || (spec.group === 'APAP' ? 5 : 4),
+    minSameIntervalHours: spec.minSameIntervalHours || spec.sameIntervalHours,
   };
 }
 
@@ -164,36 +175,58 @@ function fmtElapsed(diffMs) {
   return h > 0 ? `${h}시간 ${m}분 경과` : `${m}분 경과`;
 }
 
-export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date.now()) {
+export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date.now(), childBirthDate = null, todayIso = null) {
   const logs = (medLogs || [])
     .filter((m) => !m.deleted && m.childId === childId && m.at)
     .map((m) => ({ ...m, ms: new Date(m.at).getTime() }))
     .filter((m) => !Number.isNaN(m.ms))
     .sort((a, b) => b.ms - a.ms);
 
-  // 최근 24시간 계열별 누적량 (해열제 APAP/NSAID vs 코감기 시럽 RHINITIS 분리 집계)
+  const specOf = (m) => ANTIPYRETICS.find((a) => a.key === m.drugKey)
+    || (m.group === 'NSAID' ? ANTIPYRETICS[1] : ANTIPYRETICS[0]);
+
+  // 최근 24시간 계열별 누적량·횟수 (해열제 APAP/NSAID vs 코감기 시럽 RHINITIS 분리 집계)
   const since24h = nowMs - 24 * 3600 * 1000;
   const recent24 = logs.filter((m) => m.ms >= since24h);
+  const isFeverMed = (m) => m.group === 'APAP' || m.group === 'NSAID' || (!m.group && m.drugKey !== 'nose_s');
+  const feverMedLogs = logs.filter(isFeverMed);
+  const fever24 = recent24.filter(isFeverMed);
 
-  const apap24Mg = recent24.filter((m) => m.group === 'APAP').reduce((s, m) => s + (Number(m.doseMg) || 0), 0);
-  const nsaid24Mg = recent24.filter((m) => m.group === 'NSAID').reduce((s, m) => s + (Number(m.doseMg) || 0), 0);
   const w = Number(weightKg) || 10;
-  const apapPct = Math.round((apap24Mg / Math.min(4000, w * 75)) * 100);
-  const nsaidPct = Math.round(recent24.filter((m) => m.group === 'NSAID').reduce((sum, m) => {
-    const spec = ANTIPYRETICS.find((a) => a.key === m.drugKey) || ANTIPYRETICS[2];
-    const maxMg = Math.min(spec.maxDailyMgAbs, w * spec.maxDailyMgKg);
+  const apap24Logs = fever24.filter((m) => specOf(m).group === 'APAP');
+  const nsaid24Logs = fever24.filter((m) => specOf(m).group === 'NSAID');
+
+  const apapCount24 = apap24Logs.length;
+  const apapMl24 = Number(apap24Logs.reduce((s, m) => s + (Number(m.doseMl) || 0), 0).toFixed(1));
+  const apap24Mg = apap24Logs.reduce((s, m) => s + (Number(m.doseMg) || 0), 0);
+  const apapMaxDailyMg = Math.min(4000, w * 75);
+  const apapMaxDailyMl = Number((apapMaxDailyMg / 32).toFixed(1));
+  const apapPct = Math.round((apap24Mg / apapMaxDailyMg) * 100);
+
+  const nsaidCount24 = nsaid24Logs.length;
+  const nsaid24Mg = nsaid24Logs.reduce((s, m) => s + (Number(m.doseMg) || 0), 0);
+  const nsaidKeys24 = new Set(nsaid24Logs.map((m) => specOf(m).key));
+  const nsaidPct = Math.round(nsaid24Logs.reduce((sum, m) => {
+    const sp = specOf(m);
+    const maxMg = Math.min(sp.maxDailyMgAbs, w * sp.maxDailyMgKg);
     return sum + ((Number(m.doseMg) || 0) / maxMg) * 100;
   }, 0));
 
-  // 코감기 시럽(콜대원 노즈에스) 독립 타이머 및 24시간 횟수(최대 4회) 추적
+  // 코감기 시럽(콜대원 노즈에스) 독립 타이머 및 24시간 횟수·용량(최대 4회) 추적
+  const noseSpec = ANTIPYRETICS.find((a) => a.key === 'nose_s');
+  const noseDose = noseSpec ? calcDrugDose(noseSpec, w, childBirthDate, todayIso) : { maxDailyMl: 20 };
   const noseLogs = logs.filter((m) => m.drugKey === 'nose_s' || m.group === 'RHINITIS');
   const nose24 = recent24.filter((m) => m.drugKey === 'nose_s' || m.group === 'RHINITIS');
   const lastNose = noseLogs[0] || null;
+  const noseMl24 = Number(nose24.reduce((s, m) => s + (Number(m.doseMl) || 0), 0).toFixed(1));
+  const noseMaxDailyMl = noseDose.maxDailyMl || 20;
   let nose = {
     hasRecent: false,
     count24: nose24.length,
-    ml24: Number(nose24.reduce((s, m) => s + (Number(m.doseMl) || 0), 0).toFixed(1)),
+    ml24: noseMl24,
     maxDoses: 4,
+    maxDailyMl: noseMaxDailyMl,
+    limitReached: nose24.length >= 4 || noseMl24 >= noseMaxDailyMl,
   };
   if (lastNose) {
     const nElapsed = nowMs - lastNose.ms;
@@ -210,21 +243,33 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
     };
   }
 
-  // 해열제 교차·동일 타이머 및 약물별 경과시간은 해열제(APAP / NSAID) 기록 기준으로 계산
-  const isFeverMed = (m) => m.group === 'APAP' || m.group === 'NSAID' || (!m.group && m.drugKey !== 'nose_s');
-  const feverMedLogs = logs.filter(isFeverMed);
-  const fever24 = recent24.filter(isFeverMed);
-
-  // 최근 24시간 내 복용한 해열제 종류별(🔴/🔵/🟣) 경과 시간 및 동일약 재복용 타이머 (최신 복용순)
+  // 최근 24시간 내 복용한 해열제 종류별(🔴/🔵/🟣) 경과 시간, 24h 한도 및 6h 권장·4h 주의 타이머 (최신 복용순)
   const seenKeys = new Set();
   const activeAntipyretics = [];
   fever24.forEach((m) => {
-    const dSpec = ANTIPYRETICS.find((a) => a.key === m.drugKey) || ANTIPYRETICS[0];
+    const dSpec = specOf(m);
     if (seenKeys.has(dSpec.key)) return;
     seenKeys.add(dSpec.key);
+
     const dElapsed = nowMs - m.ms;
-    const dSameAt = m.ms + dSpec.sameIntervalHours * 3600 * 1000;
-    const count24 = fever24.filter((x) => (x.drugKey || 'apap') === dSpec.key).length;
+    // 같은 계열(특히 NSAID: 부루펜·맥시부펜)은 가장 최근 동일계열 복용 시각을 기준으로 재복용 간격을 공유
+    const groupLast = fever24.find((x) => specOf(x).group === dSpec.group) || m;
+    const minHours = dSpec.minSameIntervalHours || dSpec.sameIntervalHours;
+    const dRecAt = groupLast.ms + dSpec.sameIntervalHours * 3600 * 1000;
+    const dMinAt = groupLast.ms + minHours * 3600 * 1000;
+    const sameReady = nowMs >= dRecAt;
+    const sameCaution = !sameReady && nowMs >= dMinAt;
+
+    const maxDoses = dSpec.maxDailyDoses || (dSpec.group === 'APAP' ? 5 : 4);
+    const count24 = dSpec.group === 'APAP' ? apapCount24 : nsaidCount24;
+    const drugMl24 = Number(
+      fever24.filter((x) => specOf(x).key === dSpec.key).reduce((s, x) => s + (Number(x.doseMl) || 0), 0).toFixed(1),
+    );
+    const maxDailyMl = Number((Math.min(dSpec.maxDailyMgAbs, w * dSpec.maxDailyMgKg) / dSpec.concMgPerMl).toFixed(1));
+    const mixedNsaid24 = dSpec.group === 'NSAID' && nsaidKeys24.size > 1;
+    const groupPct24 = dSpec.group === 'APAP' ? apapPct : nsaidPct;
+    const limitReached = count24 >= maxDoses || groupPct24 >= 100;
+
     activeAntipyretics.push({
       drugKey: dSpec.key,
       group: dSpec.group,
@@ -237,10 +282,20 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
       elapsedMs: dElapsed,
       elapsedLabel: fmtElapsed(dElapsed),
       sameIntervalHours: dSpec.sameIntervalHours,
-      sameReady: nowMs >= dSameAt,
-      sameTimeLabel: fmtHM(dSameAt),
-      sameRemainLabel: fmtRemain(dSameAt - nowMs),
+      minSameIntervalHours: minHours,
+      sameReady,
+      sameCaution,
+      sameTimeLabel: fmtHM(dRecAt),
+      sameRemainLabel: fmtRemain(dRecAt - nowMs),
+      minTimeLabel: fmtHM(dMinAt),
+      minRemainLabel: fmtRemain(dMinAt - nowMs),
       count24,
+      maxDoses,
+      drugMl24,
+      maxDailyMl,
+      mixedNsaid24,
+      groupPct24,
+      limitReached,
     });
   });
 
@@ -251,26 +306,39 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
       last: null,
       activeAntipyretics: [],
       nose,
+      apapCount24,
+      apapMl24,
+      apapMaxDailyMl,
       apap24Mg: Math.round(apap24Mg),
+      nsaidCount24,
       nsaid24Mg: Math.round(nsaid24Mg),
       apapPct,
       nsaidPct,
     };
   }
 
-  const spec = ANTIPYRETICS.find((a) => a.key === last.drugKey) || ANTIPYRETICS[0];
+  const spec = specOf(last);
   const elapsedMs = nowMs - last.ms;
 
-  // 반대 계열을 이전에 이미 복용한 적이 있다면 그 계열의 최소 재복용 간격(4h/6h)도 함께 충족해야 교차 가능
-  const oppLast = feverMedLogs.find((m) => {
-    const mSpec = ANTIPYRETICS.find((a) => a.key === m.drugKey) || ANTIPYRETICS[0];
-    return mSpec.group !== spec.group;
-  });
-  const oppSpec = oppLast ? (ANTIPYRETICS.find((a) => a.key === oppLast.drugKey) || ANTIPYRETICS[0]) : null;
-  const oppReadyMs = oppLast && oppSpec ? oppLast.ms + oppSpec.sameIntervalHours * 3600 * 1000 : 0;
+  // 반대 계열을 이전에 이미 복용한 적이 있다면 그 계열의 권장(6h/4h) 및 최소(4h) 재복용 간격도 함께 반영
+  const oppLast = feverMedLogs.find((m) => specOf(m).group !== spec.group);
+  const oppSpec = oppLast ? specOf(oppLast) : null;
+  const oppRecReadyMs = oppLast && oppSpec ? oppLast.ms + oppSpec.sameIntervalHours * 3600 * 1000 : 0;
+  const oppMinReadyMs = oppLast && oppSpec
+    ? oppLast.ms + (oppSpec.minSameIntervalHours || oppSpec.sameIntervalHours) * 3600 * 1000
+    : 0;
 
-  const crossAtMs = Math.max(last.ms + spec.crossIntervalHours * 3600 * 1000, oppReadyMs);
+  const baseCrossMs = last.ms + spec.crossIntervalHours * 3600 * 1000;
+  const crossAtMs = Math.max(baseCrossMs, oppRecReadyMs);
+  const crossMinAtMs = Math.max(baseCrossMs, oppMinReadyMs);
+  const crossReady = nowMs >= crossAtMs;
+  const crossCaution = !crossReady && nowMs >= crossMinAtMs;
+
+  const minSameHours = spec.minSameIntervalHours || spec.sameIntervalHours;
   const sameAtMs = last.ms + spec.sameIntervalHours * 3600 * 1000;
+  const sameMinAtMs = last.ms + minSameHours * 3600 * 1000;
+  const sameReady = nowMs >= sameAtMs;
+  const sameCaution = !sameReady && nowMs >= sameMinAtMs;
 
   const crossGroupName = spec.group === 'APAP'
     ? '이부프로펜 또는 덱시부프로펜(맥시부펜) 중 1종'
@@ -288,15 +356,24 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
     nose,
     spec,
     elapsedLabel: fmtElapsed(elapsedMs),
-    crossReady: nowMs >= crossAtMs,
+    crossReady,
+    crossCaution,
     crossTimeLabel: fmtHM(crossAtMs),
     crossRemainLabel: fmtRemain(crossAtMs - nowMs),
+    crossMinTimeLabel: fmtHM(crossMinAtMs),
     crossGroupName,
-    sameReady: nowMs >= sameAtMs,
+    sameReady,
+    sameCaution,
     sameTimeLabel: fmtHM(sameAtMs),
     sameRemainLabel: fmtRemain(sameAtMs - nowMs),
+    sameMinTimeLabel: fmtHM(sameMinAtMs),
+    sameMinRemainLabel: fmtRemain(sameMinAtMs - nowMs),
     forbiddenNotice,
+    apapCount24,
+    apapMl24,
+    apapMaxDailyMl,
     apap24Mg: Math.round(apap24Mg),
+    nsaidCount24,
     nsaid24Mg: Math.round(nsaid24Mg),
     apapPct,
     nsaidPct,
