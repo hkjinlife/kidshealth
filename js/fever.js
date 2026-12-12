@@ -322,19 +322,18 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
   const spec = specOf(last);
   const elapsedMs = nowMs - last.ms;
 
-  // 반대 계열을 최근 6시간 내에 복용한 적이 있다면 그 계열의 권장(6h) 및 최소(4h) 재복용 간격도 함께 반영
+  // 교차복용 가능 시각: 직전 해열제 + 2시간을 기본으로 하되, 반대 계열을 이전에 먹였다면 최소 안전 간격(4시간)만 함께 충족하면 가능
   const oppLast = feverActive6.find((m) => specOf(m).group !== spec.group);
   const oppSpec = oppLast ? specOf(oppLast) : null;
-  const oppRecReadyMs = oppLast && oppSpec ? oppLast.ms + oppSpec.sameIntervalHours * 3600 * 1000 : 0;
   const oppMinReadyMs = oppLast && oppSpec
-    ? oppLast.ms + (oppSpec.minSameIntervalHours || oppSpec.sameIntervalHours) * 3600 * 1000
+    ? oppLast.ms + (oppSpec.minSameIntervalHours || 4) * 3600 * 1000
     : 0;
 
   const baseCrossMs = last.ms + spec.crossIntervalHours * 3600 * 1000;
-  const crossAtMs = Math.max(baseCrossMs, oppRecReadyMs);
-  const crossMinAtMs = Math.max(baseCrossMs, oppMinReadyMs);
+  const crossAtMs = Math.max(baseCrossMs, oppMinReadyMs);
+  const crossMinAtMs = crossAtMs;
   const crossReady = nowMs >= crossAtMs;
-  const crossCaution = !crossReady && nowMs >= crossMinAtMs;
+  const crossCaution = false;
 
   const minSameHours = spec.minSameIntervalHours || spec.sameIntervalHours;
   const sameAtMs = last.ms + spec.sameIntervalHours * 3600 * 1000;

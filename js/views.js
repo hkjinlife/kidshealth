@@ -378,7 +378,7 @@ function renderHome() {
     const recentTemp = fSum.latest && (Date.now() - fSum.latest.ms < 6 * 3600000);
     if (recentTemp || mSum.hasRecent) {
       const crossNote = mSum.last
-        ? (mSum.crossReady ? '교차 가능' : (mSum.crossCaution ? '교차 주의가능(4h경과)' : `교차 ${mSum.crossRemainLabel}`))
+        ? (mSum.crossReady ? '교차 가능' : (mSum.crossCaution ? `4시간 경과·6h까지 ${mSum.crossRemainLabel}` : `교차 ${mSum.crossRemainLabel}`))
         : '';
       parts.push(`
         <button type="button" class="alert-banner ${fSum.latest?.tempC >= 38.0 ? 'danger' : 'info'}"
@@ -1070,30 +1070,37 @@ function renderFever() {
   const tempSubTxt = fSum.latest ? fSum.latestElapsed : '기록 없음';
   const tempTone = fSum.latest?.tempC >= 38.0 ? 'tone-orange' : '';
 
+  const lastDrugCol = mSum.last
+    ? (mSum.last.drugKey === 'apap' ? 'var(--rose)' : (mSum.last.drugKey === 'ibu' ? 'var(--brand)' : 'var(--purple)'))
+    : 'var(--text-3)';
+
   const crossValTxt = mSum.last
-    ? (mSum.crossReady ? '가능' : (mSum.crossCaution ? '⚠️ 주의가능' : mSum.crossRemainLabel.replace(' 남음', '')))
+    ? (mSum.crossReady ? '가능' : mSum.crossRemainLabel.replace(' 남음', ''))
     : '-';
   const crossSubTxt = mSum.last
     ? (mSum.crossCaution
-      ? `4h경과 · 권장 ${mSum.crossTimeLabel}~`
+      ? `⏳ 4시간 경과 (${mSum.crossTimeLabel}~)`
       : `${mSum.crossTimeLabel}~ ${mSum.last.group === 'APAP' ? '파랑/보라' : '빨강'}`)
     : '투약 없음';
-  const crossTone = mSum.last ? (mSum.crossReady ? 'tone-good' : 'tone-warn') : '';
+  const crossTone = mSum.last ? (mSum.crossReady ? 'tone-good' : (mSum.crossCaution ? '' : 'tone-warn')) : '';
+  const crossValColor = mSum.last
+    ? (mSum.crossReady ? 'var(--good)' : (mSum.crossCaution ? 'var(--brand)' : 'var(--warn)'))
+    : 'var(--text-3)';
 
   const sameLblTxt = '🔁 동일(6h권장)';
   const sameValTxt = mSum.last
-    ? (mSum.sameReady ? '가능' : (mSum.sameCaution ? '⚠️ 주의가능' : mSum.sameRemainLabel.replace(' 남음', '')))
+    ? (mSum.sameReady ? '가능' : mSum.sameRemainLabel.replace(' 남음', ''))
     : '-';
   const sameSubTxt = mSum.last
     ? (mSum.sameReady
       ? '6시간 권장간격 충족'
       : (mSum.sameCaution
-        ? `4h경과 · 권장 ${mSum.sameTimeLabel}~`
-        : `권장 ${mSum.sameTimeLabel}~ (4h ${mSum.sameMinTimeLabel})`))
-    : '기본6h (4h~ 주의)';
-  const sameTone = mSum.last ? (mSum.sameReady ? 'tone-good' : (mSum.sameCaution ? 'tone-warn' : '')) : '';
+        ? `⏳ 4시간 경과 (${mSum.sameTimeLabel}~)`
+        : `6h ${mSum.sameTimeLabel}~ (4h ${mSum.sameMinTimeLabel})`))
+    : '기본 6시간 (4h 경과 표시)';
+  const sameTone = mSum.last && mSum.sameReady ? 'tone-good' : '';
   const sameValColor = mSum.last
-    ? (mSum.sameReady ? 'var(--good)' : (mSum.sameCaution ? 'var(--warn)' : 'var(--text-1)'))
+    ? (mSum.sameReady ? 'var(--good)' : (mSum.sameCaution ? lastDrugCol : 'var(--text-1)'))
     : 'var(--text-3)';
 
   parts.push(`
@@ -1106,7 +1113,7 @@ function renderFever() {
         </div>
         <div class="fstat-tile ${crossTone}">
           <div class="fstat-lbl">🔄 교차(+2h)</div>
-          <div class="fstat-val" style="color:${mSum.last ? (mSum.crossReady ? 'var(--good)' : 'var(--warn)') : 'var(--text-3)'}">${esc(crossValTxt)}</div>
+          <div class="fstat-val" style="color:${crossValColor}">${esc(crossValTxt)}</div>
           <div class="fstat-sub">${esc(crossSubTxt)}</div>
         </div>
         <div class="fstat-tile ${sameTone}">
@@ -1133,12 +1140,13 @@ function renderFever() {
           timerColor = 'var(--good)';
           timerTxt = '✅ 재복용 가능 (6h 경과)';
         } else if (ap.sameCaution) {
-          timerColor = 'var(--warn)';
-          timerTxt = `⚠️ 4h 경과 · 6h까지 ${remainShort} (${ap.sameTimeLabel}~)`;
+          timerColor = col;
+          timerTxt = `⏳ 4시간 경과 · 6h까지 ${remainShort} (${ap.sameTimeLabel}~)`;
         } else {
+          timerColor = col;
           timerTxt = `⏳ 6h까지 ${remainShort} (${ap.sameTimeLabel}~)`;
         }
-        const barCls = ap.limitReached ? 'is-limit' : (ap.sameCaution ? 'is-caution' : '');
+        const barCls = ap.limitReached ? 'is-limit' : '';
         return `
           <div class="med-live-bar ${barCls}" style="background:${bg};">
             <div class="med-live-top">
@@ -1176,7 +1184,7 @@ function renderFever() {
 
       ${mSum.forbiddenNotice ? `
         <div style="margin-top:7px;font-size:11.5px;font-weight:750;color:var(--bad);">
-          ⚠️ 파랑(부루펜·이부펜)과 보라(맥시부펜)는 같은 계열이므로 서로 교차복용하지 마세요.
+          ⚠️ 파랑(이부프로펜)과 보라(맥시부펜)는 같은 계열이므로 서로 교차복용하지 마세요.
         </div>
       ` : ''}
     </section>
@@ -1206,7 +1214,7 @@ function renderFever() {
         </button>
         <button type="button" class="qmed-btn ibu" data-open-med="ibu">
           <span class="qmed-top">🔵 ${dIbu.ageAllowed ? `${dIbu.recMl}mL` : '6m미만'}</span>
-          <span class="qmed-lbl">부루펜·파랑</span>
+          <span class="qmed-lbl">이부프로펜</span>
         </button>
         <button type="button" class="qmed-btn dex" data-open-med="dex">
           <span class="qmed-top">🟣 ${dDex.ageAllowed ? `${dDex.recMl}mL` : '6m미만'}</span>
@@ -1495,7 +1503,7 @@ function openQuickMedSheet(child, doseObj, currentWeight, mSum = null) {
         statusBannerHtml = `<div class="alert-banner danger" style="margin-bottom:10px;">🚨 직전 ${esc(mSum.last.productName)} ${esc(mSum.elapsedLabel)} · 교차 최소 2시간(${esc(mSum.crossTimeLabel)}~) 전</div>`;
       } else if (sameGrp && !sameGrp.sameReady) {
         if (sameGrp.sameCaution) {
-          statusBannerHtml = `<div class="alert-banner warn" style="margin-bottom:10px;">⚠️ 직전 ${esc(sameGrp.productName)} <b>${esc(sameGrp.elapsedLabel)}</b> (4h 경과 · 6h 권장 ${esc(sameGrp.sameTimeLabel)}~)</div>`;
+          statusBannerHtml = `<div class="alert-banner info" style="margin-bottom:10px;">⏳ 직전 ${esc(sameGrp.productName)} <b>${esc(sameGrp.elapsedLabel)}</b> · 4시간 경과 · 6h까지 ${esc(sameGrp.sameRemainLabel.replace(' 남음', ''))} (${esc(sameGrp.sameTimeLabel)}~)</div>`;
         } else {
           statusBannerHtml = `<div class="alert-banner danger" style="margin-bottom:10px;">🚨 직전 ${esc(sameGrp.productName)} <b>${esc(sameGrp.elapsedLabel)}</b> (최소 4h ${esc(sameGrp.minTimeLabel)}~ · 권장 6h ${esc(sameGrp.sameTimeLabel)}~)</div>`;
         }
@@ -1789,7 +1797,7 @@ function openFeverLogDetailSheet(kind, id) {
     `
       <div class="seg-4" style="margin-bottom:10px;" id="emDrugSeg">
         <button type="button" class="seg-btn ${selectedKey === 'apap' ? 'is-active' : ''}" data-em-drug="apap">🔴 챔프·타이레놀</button>
-        <button type="button" class="seg-btn ${selectedKey === 'ibu' ? 'is-active' : ''}" data-em-drug="ibu">🔵 부루펜·파랑</button>
+        <button type="button" class="seg-btn ${selectedKey === 'ibu' ? 'is-active' : ''}" data-em-drug="ibu">🔵 이부프로펜</button>
         <button type="button" class="seg-btn ${selectedKey === 'dex' ? 'is-active' : ''}" data-em-drug="dex">🟣 맥시부펜</button>
         <button type="button" class="seg-btn ${selectedKey === 'nose_s' ? 'is-active' : ''}" data-em-drug="nose_s">🟢 콜대원 노즈</button>
       </div>
