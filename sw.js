@@ -1,5 +1,5 @@
 // 오프라인 캐시 및 즉시 업데이트 서비스워커
-const CACHE = 'kidshealth-app-v2';
+const CACHE = 'kidshealth-app-v4';
 const SHELL = [
   './',
   './index.html',

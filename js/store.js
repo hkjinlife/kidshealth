@@ -73,7 +73,7 @@ export function emptyData() {
     updatedAt: stamp,
     sectionMt: { children: '', settings: '' },
     settings: {
-      appTitle: '자녀 건강수첩',
+      appTitle: '건강수첩',
       proxyUrl: '',
       nmcServiceKey: '',
       nmcKeyExpiresAt: '',
@@ -118,7 +118,9 @@ const LIST_FIELDS = ['vaccinations', 'fluLogs', 'checkups', 'growth', 'feverLogs
 export function normalize(d) {
   d.version ||= 1;
   d.settings ||= {};
-  d.settings.appTitle ||= '자녀 건강수첩';
+  if (!d.settings.appTitle || d.settings.appTitle.includes('건강수첩')) {
+    d.settings.appTitle = '건강수첩';
+  }
   d.settings.proxyUrl ||= '';
   d.settings.nmcServiceKey ||= '';
   d.settings.nmcKeyExpiresAt ||= '';
@@ -186,11 +188,24 @@ export function saveUI() {
   try { localStorage.setItem(LS_UI, JSON.stringify(state.ui)); } catch {}
 }
 
+export async function clearDeviceCache() {
+  state.data = emptyData();
+  state.fileHandle = null;
+  state.dirty = false;
+  try { localStorage.removeItem(LS_KEY); } catch {}
+  try { await idbSet('dataFile', null); } catch {}
+  emit();
+}
+
 export async function boot() {
   try {
     const saved = localStorage.getItem(LS_UI);
     if (saved) Object.assign(state.ui, JSON.parse(saved));
   } catch {}
+
+  const hasWorkerAuth = !!localStorage.getItem('kidshealth.worker.auth.v1');
+  const hasDriveFile = !!localStorage.getItem('kidshealth.gdrive.file');
+  const isLocalDev = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
 
   if (canUseFileSystem) {
     try {
@@ -202,14 +217,15 @@ export async function boot() {
       }
     } catch {}
   }
-  if (!state.data) {
+  // 영구 암호 인증 또는 드라이브 파일이 연결된 기기이거나 로컬 개발 환경일 때만 캐시 데이터를 복원한다 (미로그인 상태 노출 0%)
+  if (!state.data && (hasWorkerAuth || hasDriveFile || isLocalDev)) {
     try {
       const cached = localStorage.getItem(LS_KEY);
       if (cached) state.data = JSON.parse(cached);
     } catch {}
   }
   if (!state.data && window.__SEED__) state.data = window.__SEED__;
-  if (!state.data) {
+  if (!state.data && isLocalDev) {
     try {
       const res = await fetch('자녀건강_데이터.json', { cache: 'no-store' });
       if (res.ok) state.data = await res.json();

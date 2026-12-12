@@ -1,13 +1,20 @@
-// 구글 드라이브 자동 동기화 (drive.file 권한: 앱으로 열거나 만든 단일 JSON 파일만 접근).
+// 구글 드라이브 자동 동기화 모듈
+// - 기본(방식 B): Cloudflare Worker + Google 서비스 계정 + 부부 전용 암호 (토큰 1시간 만료 없음, 영구 로그인 유지)
+// - 보조(호환): 기존 Google OAuth 파일 선택기 방식
 import { state } from './store.js';
 import { CONFIG } from './config.js';
 
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const LS_WORKER_AUTH = 'kidshealth.worker.auth.v1';
 const LS_TOKEN = 'kidshealth.gdrive.token';
 const LS_FILE = 'kidshealth.gdrive.file';
 export const DEFAULT_FILENAME = '자녀건강_데이터.json';
 
 export const drive = {
+  mode: '',          // 'worker' (영구 암호 방식) | 'oauth' (기존 구글 로그인) | ''
+  workerUrl: '',
+  passcode: '',
+  authError: false,
   token: null,
   tokenExpiry: 0,
   fileId: null,
@@ -28,6 +35,76 @@ export function isConfigured() {
   return !!(CONFIG.googleClientId && CONFIG.googleApiKey);
 }
 
+export function isPermanentMode() {
+  return drive.mode === 'worker' && !!drive.workerUrl && !!drive.passcode;
+}
+
+function normalizeWorkerUrl(raw) {
+  return String(raw || CONFIG.defaultWorkerUrl || '').trim().replace(/\/+$/, '');
+}
+
+function buildWorkerDriveUrl(baseUrl, { meta = false } = {}) {
+  const clean = normalizeWorkerUrl(baseUrl);
+  if (!clean) throw new Error('Cloudflare Worker 주소가 설정되지 않았습니다.');
+  const u = new URL(`${clean}/drive`);
+  u.searchParams.set('app', CONFIG.appId || 'health');
+  if (meta) u.searchParams.set('meta', '1');
+  return u.toString();
+}
+
+/* ---------- 방식 B: 부부 전용 접속 암호로 영구 연결 ---------- */
+export async function connectWithPasscode({ workerUrl, passcode, merge }) {
+  const cleanUrl = normalizeWorkerUrl(workerUrl);
+  const cleanPass = String(passcode || '').trim();
+  if (!cleanUrl) throw new Error('중계기(Cloudflare Worker) 주소를 입력해 주세요.');
+  if (!cleanPass) throw new Error('부부 전용 접속 암호를 입력해 주세요.');
+
+  drive.busy = true;
+  emitDrive('암호 확인 및 데이터 연결 중…');
+  try {
+    const r = await fetch(buildWorkerDriveUrl(cleanUrl), {
+      method: 'GET',
+      headers: { 'X-App-Passcode': cleanPass },
+    });
+    const json = await r.json().catch(() => null);
+    if (!r.ok || !json?.ok) {
+      throw new Error(json?.error || `연결에 실패했습니다 (${r.status})`);
+    }
+
+    drive.mode = 'worker';
+    drive.workerUrl = cleanUrl;
+    drive.passcode = cleanPass;
+    drive.authError = false;
+    drive.fileId = `worker:${CONFIG.appId || 'health'}`;
+    drive.fileName = json.fileName || DEFAULT_FILENAME;
+    drive.lastModified = json.modifiedTime || '';
+
+    try {
+      localStorage.setItem(LS_WORKER_AUTH, JSON.stringify({
+        workerUrl: cleanUrl,
+        passcode: cleanPass,
+        fileName: drive.fileName,
+      }));
+      // 기존 1시간 만료형 OAuth 흔적 정리
+      localStorage.removeItem(LS_TOKEN);
+      localStorage.removeItem(LS_FILE);
+    } catch {}
+
+    if (merge && json.data) {
+      merge(json.data);
+      if (state.data?.settings && !state.data.settings.proxyUrl) {
+        state.data.settings.proxyUrl = cleanUrl;
+      }
+    }
+    emitDrive('영구 자동 동기화됨');
+    return json;
+  } finally {
+    drive.busy = false;
+    emitDrive();
+  }
+}
+
+/* ---------- 보조: 기존 Google OAuth 로더 ---------- */
 const loading = new Map();
 function loadScript(src) {
   if (!loading.has(src)) {
@@ -59,10 +136,14 @@ async function ensureTokenClient() {
 }
 
 export function preload() {
-  if (isConfigured()) ensureTokenClient().catch(() => {});
+  // 영구 암호 모드면 외부 구글 로그인 스크립트를 미리 불러올 필요조차 없어 초기 로딩이 더 빠름
+  if (!localStorage.getItem(LS_WORKER_AUTH) && localStorage.getItem(LS_FILE) && isConfigured()) {
+    ensureTokenClient().catch(() => {});
+  }
 }
 
 export function hasValidToken() {
+  if (isPermanentMode()) return !drive.authError;
   if (drive.token && Date.now() < drive.tokenExpiry) return true;
   try {
     const saved = JSON.parse(localStorage.getItem(LS_TOKEN) || 'null');
@@ -76,19 +157,24 @@ export function hasValidToken() {
 }
 
 export function needsLogin() {
+  if (isPermanentMode()) return !!drive.authError;
   return !!drive.fileId && !hasValidToken();
 }
 
 export async function connect() {
+  if (isPermanentMode()) {
+    drive.authError = false;
+    return drive.passcode;
+  }
   if (!isConfigured()) throw new Error('구글 연동 설정이 없습니다. 설정 탭을 확인하세요.');
   const client = await ensureTokenClient();
   return new Promise((res, rej) => {
     client.callback = (resp) => {
       if (resp.error) { rej(new Error(resp.error_description || resp.error)); return; }
+      drive.mode = 'oauth';
       drive.token = resp.access_token;
       drive.tokenExpiry = Date.now() + (Number(resp.expires_in || 3600) - 60) * 1000;
       try { localStorage.setItem(LS_TOKEN, JSON.stringify({ t: drive.token, e: drive.tokenExpiry })); } catch {}
-      try { localStorage.setItem('kidshealth.gdrive.granted', '1'); } catch {}
       emitDrive('구글 연결됨');
       res(drive.token);
     };
@@ -101,7 +187,7 @@ export async function connect() {
 }
 
 export class NeedLogin extends Error {
-  constructor() { super('구글 연결이 필요합니다.'); this.name = 'NeedLogin'; }
+  constructor(msg = '인증 확인이 필요합니다.') { super(msg); this.name = 'NeedLogin'; }
 }
 
 async function token({ interactive = true } = {}) {
@@ -111,13 +197,22 @@ async function token({ interactive = true } = {}) {
 }
 
 export function signOut() {
+  drive.mode = '';
+  drive.workerUrl = '';
+  drive.passcode = '';
+  drive.authError = false;
   drive.token = null;
   drive.tokenExpiry = 0;
+  drive.fileId = null;
+  drive.fileName = '';
+  drive.lastModified = '';
+  try { localStorage.removeItem(LS_WORKER_AUTH); } catch {}
   try { localStorage.removeItem(LS_TOKEN); } catch {}
-  emitDrive('연결 끊음');
+  try { localStorage.removeItem(LS_FILE); } catch {}
+  emitDrive('연결 안 됨');
 }
 
-const appId = () => String(CONFIG.googleClientId || '').split('-')[0];
+const appIdNum = () => String(CONFIG.googleClientId || '').split('-')[0];
 
 export async function pickFile() {
   const tk = await token();
@@ -134,7 +229,7 @@ export async function pickFile() {
     const picker = new google.picker.PickerBuilder()
       .setOAuthToken(tk)
       .setDeveloperKey(CONFIG.googleApiKey)
-      .setAppId(appId())
+      .setAppId(appIdNum())
       .setLocale('ko')
       .addView(mine)
       .addView(shared)
@@ -142,7 +237,7 @@ export async function pickFile() {
       .setCallback((data) => {
         if (data.action === google.picker.Action.PICKED) {
           const doc = data.docs[0];
-          setFile(doc.id, doc.name);
+          setOAuthFile(doc.id, doc.name);
           res({ id: doc.id, name: doc.name });
         } else if (data.action === google.picker.Action.CANCEL) {
           res(null);
@@ -153,36 +248,8 @@ export async function pickFile() {
   });
 }
 
-export async function pickFolder() {
-  const tk = await token();
-  await loadScript('https://apis.google.com/js/api.js');
-  await new Promise((res) => gapi.load('picker', res));
-  return new Promise((res) => {
-    const folders = new google.picker.DocsView(google.picker.ViewId.FOLDERS)
-      .setIncludeFolders(true)
-      .setSelectFolderEnabled(true)
-      .setMimeTypes('application/vnd.google-apps.folder');
-    const picker = new google.picker.PickerBuilder()
-      .setOAuthToken(tk)
-      .setDeveloperKey(CONFIG.googleApiKey)
-      .setAppId(appId())
-      .setLocale('ko')
-      .addView(folders)
-      .setTitle('데이터 파일을 둘 폴더 고르기')
-      .setCallback((data) => {
-        if (data.action === google.picker.Action.PICKED) {
-          const f = data.docs[0];
-          res({ id: f.id, name: f.name });
-        } else if (data.action === google.picker.Action.CANCEL) {
-          res(null);
-        }
-      })
-      .build();
-    picker.setVisible(true);
-  });
-}
-
-function setFile(id, name) {
+function setOAuthFile(id, name) {
+  drive.mode = 'oauth';
   drive.fileId = id;
   drive.fileName = name;
   try { localStorage.setItem(LS_FILE, JSON.stringify({ id, name })); } catch {}
@@ -191,37 +258,45 @@ function setFile(id, name) {
 
 export function restoreFile() {
   try {
+    const w = JSON.parse(localStorage.getItem(LS_WORKER_AUTH) || 'null');
+    if (w && w.workerUrl && w.passcode) {
+      drive.mode = 'worker';
+      drive.workerUrl = normalizeWorkerUrl(w.workerUrl);
+      drive.passcode = w.passcode;
+      drive.authError = false;
+      drive.fileId = `worker:${CONFIG.appId || 'health'}`;
+      drive.fileName = w.fileName || DEFAULT_FILENAME;
+      drive.status = '영구 자동 동기화됨';
+      return true;
+    }
+  } catch {}
+
+  try {
     const f = JSON.parse(localStorage.getItem(LS_FILE) || 'null');
-    if (f) { drive.fileId = f.id; drive.fileName = f.name; return true; }
+    if (f && f.id) {
+      drive.mode = 'oauth';
+      drive.fileId = f.id;
+      drive.fileName = f.name || DEFAULT_FILENAME;
+      return true;
+    }
   } catch {}
   return false;
 }
 
-export async function createFile(name = DEFAULT_FILENAME, folderId = null) {
-  const tk = await token();
-  const upload = async (parents) => {
-    const meta = { name, mimeType: 'application/json', ...(parents ? { parents } : {}) };
-    const body = new FormData();
-    body.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
-    body.append('file', new Blob([JSON.stringify(state.data, null, 1)], { type: 'application/json' }));
-    return fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime,parents', {
-      method: 'POST', headers: { Authorization: `Bearer ${tk}` }, body,
+async function fetchMeta() {
+  if (isPermanentMode()) {
+    const r = await fetch(buildWorkerDriveUrl(drive.workerUrl, { meta: true }), {
+      headers: { 'X-App-Passcode': drive.passcode },
     });
-  };
-  let r = await upload(folderId ? [folderId] : null);
-  let movedToRoot = false;
-  if (!r.ok && folderId) {
-    r = await upload(null);
-    movedToRoot = true;
+    if (r.status === 401) {
+      drive.authError = true;
+      throw new NeedLogin('접속 암호가 변경되었거나 일치하지 않습니다.');
+    }
+    const json = await r.json().catch(() => null);
+    if (!r.ok || !json?.ok) throw new Error(json?.error || `파일 정보를 읽지 못했습니다 (${r.status})`);
+    return json;
   }
-  if (!r.ok) throw new Error(`파일을 만들지 못했습니다 (${r.status})`);
-  const f = await r.json();
-  setFile(f.id, f.name);
-  drive.lastModified = f.modifiedTime;
-  return { ...f, movedToRoot };
-}
 
-async function meta() {
   const tk = await token();
   const r = await fetch(`https://www.googleapis.com/drive/v3/files/${drive.fileId}?fields=modifiedTime,name`, {
     headers: { Authorization: `Bearer ${tk}` },
@@ -231,35 +306,101 @@ async function meta() {
 }
 
 export async function pull({ merge, interactive = true }) {
-  if (!drive.fileId) throw new Error('먼저 파일을 고르세요.');
+  if (!drive.fileId) throw new Error('먼저 데이터를 연결해 주세요.');
+
+  if (isPermanentMode()) {
+    drive.busy = true;
+    emitDrive('동기화 중…');
+    try {
+      const r = await fetch(buildWorkerDriveUrl(drive.workerUrl), {
+        headers: { 'X-App-Passcode': drive.passcode },
+      });
+      if (r.status === 401) {
+        drive.authError = true;
+        throw new NeedLogin('접속 암호가 변경되었거나 일치하지 않습니다.');
+      }
+      const json = await r.json().catch(() => null);
+      if (!r.ok || !json?.ok) throw new Error(json?.error || `데이터를 불러오지 못했습니다 (${r.status})`);
+      drive.authError = false;
+      drive.lastModified = json.modifiedTime || '';
+      drive.fileName = json.fileName || drive.fileName || DEFAULT_FILENAME;
+      const result = merge(json.data);
+      emitDrive('영구 자동 동기화됨');
+      return result;
+    } finally {
+      drive.busy = false;
+      emitDrive();
+    }
+  }
+
   const tk = await token({ interactive });
-  drive.busy = true; emitDrive('불러오는 중…');
+  drive.busy = true;
+  emitDrive('불러오는 중…');
   try {
     const r = await fetch(`https://www.googleapis.com/drive/v3/files/${drive.fileId}?alt=media`, {
       headers: { Authorization: `Bearer ${tk}` },
     });
-    if (r.status === 404) throw new Error('앱이 이 파일을 열 권한이 없습니다 (404). 설정 → 드라이브 파일 고르기로 다시 선택해 주세요.');
+    if (r.status === 404) throw new Error('앱이 이 파일을 열 권한이 없습니다 (404). 설정에서 파일을 다시 선택해 주세요.');
     if (!r.ok) throw new Error(`파일을 읽지 못했습니다 (${r.status})`);
     const incoming = await r.json();
-    const info = await meta();
+    const info = await fetchMeta();
     drive.lastModified = info.modifiedTime;
     const result = merge(incoming);
-    emitDrive(`불러옴 (${new Date(info.modifiedTime).toLocaleString('ko-KR')})`);
+    emitDrive(`불러옴 (${new Date(info.modifiedTime).toLocaleTimeString('ko-KR')})`);
     return result;
   } finally {
-    drive.busy = false; emitDrive();
+    drive.busy = false;
+    emitDrive();
   }
 }
 
 export async function push({ merge, force = false, interactive = true } = {}) {
-  if (!drive.fileId) throw new Error('먼저 파일을 고르세요.');
+  if (!drive.fileId) throw new Error('먼저 데이터를 연결해 주세요.');
+
+  if (isPermanentMode()) {
+    drive.busy = true;
+    emitDrive('저장 중…');
+    try {
+      if (!force) {
+        const info = drive.lastModified ? await fetchMeta() : null;
+        if (!info || (info.modifiedTime && info.modifiedTime !== drive.lastModified)) {
+          emitDrive('다른 기기 변경사항 병합 중…');
+          await pull({ merge, interactive: false });
+        }
+      }
+      const r = await fetch(buildWorkerDriveUrl(drive.workerUrl), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-App-Passcode': drive.passcode,
+        },
+        body: JSON.stringify({ data: state.data }),
+      });
+      if (r.status === 401) {
+        drive.authError = true;
+        throw new NeedLogin('접속 암호가 일치하지 않습니다.');
+      }
+      const info = await r.json().catch(() => null);
+      if (!r.ok || !info?.ok) throw new Error(info?.error || `저장하지 못했습니다 (${r.status})`);
+      drive.authError = false;
+      drive.lastModified = info.modifiedTime || '';
+      state.dirty = false;
+      emitDrive('영구 자동 동기화됨');
+      return info;
+    } finally {
+      drive.busy = false;
+      emitDrive();
+    }
+  }
+
   const tk = await token({ interactive });
-  drive.busy = true; emitDrive('저장 중…');
+  drive.busy = true;
+  emitDrive('저장 중…');
   try {
     if (!force) {
-      const info = drive.lastModified ? await meta() : null;
+      const info = drive.lastModified ? await fetchMeta() : null;
       if (!info || info.modifiedTime !== drive.lastModified) {
-        emitDrive('다른 기기의 변경을 먼저 합치는 중…');
+        emitDrive('다른 기기 변경사항 병합 중…');
         await pull({ merge, interactive: false });
       }
     }
@@ -272,9 +413,10 @@ export async function push({ merge, force = false, interactive = true } = {}) {
     const info = await r.json();
     drive.lastModified = info.modifiedTime;
     state.dirty = false;
-    emitDrive(`드라이브에 저장됨 (${new Date(info.modifiedTime).toLocaleTimeString('ko-KR')})`);
+    emitDrive(`저장됨 (${new Date(info.modifiedTime).toLocaleTimeString('ko-KR')})`);
     return info;
   } finally {
-    drive.busy = false; emitDrive();
+    drive.busy = false;
+    emitDrive();
   }
 }

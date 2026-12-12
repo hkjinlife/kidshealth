@@ -2,14 +2,14 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="건강수첩">
 <meta name="theme-color" content="#2563eb">
-<title>자녀 건강수첩</title>
-<link rel="stylesheet" href="app.css?v=2">
+<title>건강수첩</title>
+<link rel="stylesheet" href="app.css?v=4">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
@@ -22,32 +22,30 @@
     <div class="brand-row">
       <div class="brand-left">
         <div class="brand-badge" id="brandBadge">✚</div>
-        <div>
-          <h1 id="appTitle">자녀 건강수첩</h1>
-          <div class="sync-status-row">
-            <span class="status-dot" id="statusDot"></span>
-            <span class="save-state" id="saveState">불러오는 중…</span>
+        <div class="brand-title-wrap">
+          <div class="title-line">
+            <h1 id="appTitle">건강수첩</h1>
+            <span class="status-dot" id="statusDot" title="동기화 상태"></span>
           </div>
+          <div class="save-state" id="saveState">불러오는 중…</div>
         </div>
       </div>
       <div class="topbar-actions">
-        <button class="pill-action warn" id="syncBtn" type="button" hidden>↻ 동기화</button>
-        <button class="pill-action" id="pullBtn" type="button" title="드라이브 새로고침" hidden>↻ 새로고침</button>
-        <button class="pill-action" id="saveBtn" type="button">저장</button>
+        <div class="child-pills-compact" id="childSwitch" role="tablist" aria-label="자녀 선택"></div>
+        <button class="pill-action warn" id="syncBtn" type="button" hidden>↻</button>
+        <button class="pill-action" id="pullBtn" type="button" title="최신 데이터 새로고침" hidden>↻</button>
+        <button class="pill-action" id="saveBtn" type="button" title="즉시 저장" hidden>💾</button>
       </div>
     </div>
 
-    <!-- 자녀 아바타 캡슐 스위처 -->
-    <div class="child-pills" id="childSwitch" role="tablist" aria-label="자녀 선택"></div>
-
     <!-- 데스크톱·태블릿 상단 캡슐 내비게이션 -->
     <nav class="top-nav-wide" id="topTabs" role="tablist">
-      <button class="nav-pill is-active" data-view="home" type="button"><span>🏠</span><span>홈 요약</span></button>
+      <button class="nav-pill is-active" data-view="home" type="button"><span>🏠</span><span>홈</span></button>
       <button class="nav-pill" data-view="schedule" type="button"><span>💉</span><span>접종·검진</span></button>
       <button class="nav-pill" data-view="fever" type="button"><span>🌡️</span><span>발열·투약</span></button>
-      <button class="nav-pill" data-view="growth" type="button"><span>📈</span><span>성장곡선</span></button>
-      <button class="nav-pill" data-view="emergency" type="button"><span>🚑</span><span>응급·약국</span></button>
-      <button class="nav-pill" data-view="settings" type="button"><span>⚙️</span><span>설정·메모</span></button>
+      <button class="nav-pill" data-view="growth" type="button"><span>📈</span><span>성장</span></button>
+      <button class="nav-pill" data-view="emergency" type="button"><span>🚑</span><span>응급·검색</span></button>
+      <button class="nav-pill" data-view="settings" type="button"><span>⚙️</span><span>설정</span></button>
     </nav>
   </div>
 </header>
@@ -69,7 +67,7 @@
     <span class="bnav-icon">📈</span><span class="bnav-label">성장</span>
   </button>
   <button class="bnav-item" data-view="emergency" type="button">
-    <span class="bnav-icon">🚑</span><span class="bnav-label">응급·약국</span>
+    <span class="bnav-icon">🚑</span><span class="bnav-label">응급·검색</span>
   </button>
   <button class="bnav-item" data-view="settings" type="button">
     <span class="bnav-icon">⚙️</span><span class="bnav-label">설정</span>

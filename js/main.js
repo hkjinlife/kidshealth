@@ -1,7 +1,29 @@
-// 앱 시작점: 데이터 부팅, 구글 드라이브 3초 자동 동기화, 모바일 하단/데스크톱 상단 탭 전환 연결
+// 앱 시작점: 화면 핀치줌·더블탭 확대 원천 차단, 데이터 부팅, 영구 자동 동기화 연결
 import { state, boot, onChange, save, saveUI, applyIncoming } from './store.js';
 import { render, toast } from './views.js';
 import * as gd from './gdrive.js';
+
+/* ---------- iOS Safari / PWA 핀치 줌 & 더블탭 확대 원천 차단 ---------- */
+['gesturestart', 'gesturechange', 'gestureend'].forEach((ev) => {
+  document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+});
+
+document.addEventListener('touchmove', (e) => {
+  if (e.touches && e.touches.length > 1) {
+    e.preventDefault();
+  }
+}, { passive: false });
+
+let lastTouchEndAt = 0;
+document.addEventListener('touchend', (e) => {
+  const now = Date.now();
+  if (now - lastTouchEndAt <= 300 && e.cancelable) {
+    if (!e.target?.closest('button, a, input, select, textarea, label')) {
+      e.preventDefault();
+    }
+  }
+  lastTouchEndAt = now;
+}, { passive: false });
 
 const saveStateEl = document.getElementById('saveState');
 const statusDotEl = document.getElementById('statusDot');
@@ -17,14 +39,17 @@ function paintSaveState() {
     return;
   }
   if (state.dirty) {
-    saveStateEl.textContent = '자동 저장 대기 중…';
+    saveStateEl.textContent = '자동 저장 중…';
     if (statusDotEl) statusDotEl.className = 'status-dot dirty';
+  } else if (gd.isPermanentMode()) {
+    saveStateEl.textContent = gd.drive.authError ? '암호 재확인 필요' : '실시간 동기화';
+    if (statusDotEl) statusDotEl.className = gd.drive.authError ? 'status-dot dirty' : 'status-dot';
   } else if (gd.drive.fileId) {
-    saveStateEl.textContent = '구글 드라이브 실시간 동기화됨';
-    if (statusDotEl) statusDotEl.className = 'status-dot';
+    saveStateEl.textContent = gd.needsLogin() ? '재동기화 필요' : '드라이브 동기화';
+    if (statusDotEl) statusDotEl.className = gd.needsLogin() ? 'status-dot dirty' : 'status-dot';
   } else {
-    saveStateEl.textContent = state.fileHandle ? '로컬 파일 연결됨' : '기기 임시 보관 (드라이브 미연결)';
-    if (statusDotEl) statusDotEl.className = 'status-dot';
+    saveStateEl.textContent = state.fileHandle ? '로컬 연결됨' : '잠금 상태';
+    if (statusDotEl) statusDotEl.className = 'status-dot dirty';
   }
 }
 
@@ -45,12 +70,11 @@ function scheduleDrivePush() {
       .then(render)
       .catch((e) => {
         if (e.name === 'NeedLogin') paintSyncBtn();
-        else toast(`드라이브 저장 실패: ${e.message}`);
+        else toast(`저장 실패: ${e.message}`);
       });
-  }, 3000);
+  }, 2500);
 }
 
-// 데스크톱 상단 탭 & 모바일 하단 탭 모두 바인딩
 document.querySelectorAll('#topTabs [data-view], #bottomTabs [data-view]').forEach((btn) => {
   btn.addEventListener('click', () => {
     state.ui.view = btn.dataset.view;
@@ -63,6 +87,12 @@ document.querySelectorAll('#topTabs [data-view], #bottomTabs [data-view]').forEa
 if (syncBtn) {
   syncBtn.addEventListener('click', async () => {
     try {
+      if (gd.isPermanentMode()) {
+        state.ui.view = 'settings';
+        render();
+        toast('설정 탭에서 접속 암호를 다시 확인해 주세요.');
+        return;
+      }
       await gd.connect();
       paintSyncBtn();
       if (state.dirty) {
@@ -71,7 +101,7 @@ if (syncBtn) {
         await gd.pull({ merge: mergeIncoming, interactive: false });
       }
       render();
-      toast('구글 드라이브와 동기화되었습니다.');
+      toast('동기화 완료');
     } catch (e) { toast(e.message); }
   });
 }
@@ -82,7 +112,7 @@ if (pullBtn) {
       await gd.pull({ merge: mergeIncoming, interactive: true });
       paintSyncBtn();
       render();
-      toast('드라이브 최신 내용을 불러왔습니다.');
+      toast('최신 기록을 동기화했습니다.');
     } catch (e) { toast(e.message); }
   });
 }
@@ -94,7 +124,7 @@ if (saveBtn) {
         await gd.push({ merge: mergeIncoming, interactive: true });
         paintSyncBtn();
         render();
-        toast('구글 드라이브에 즉시 저장했습니다.');
+        toast('즉시 저장 완료');
       } else {
         const msg = await save();
         toast(msg);
@@ -123,9 +153,10 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-// 발열 탭 열람 중일 때 30초마다 남은 카운트다운(분) 갱신 (단, 사용자가 입력칸에 포커스 중이면 방해하지 않음)
+// 발열 탭 열람 중일 때 30초마다 카운트다운 갱신 (입력칸·모달 열람 중에는 방해하지 않음)
 setInterval(() => {
-  if (state.ui.view === 'fever' && !document.activeElement?.matches('input, select, textarea')) {
+  const modalOpen = !!document.getElementById('modalRoot')?.children?.length;
+  if (state.ui.view === 'fever' && !modalOpen && !document.activeElement?.matches('input, select, textarea')) {
     render();
   }
 }, 30000);
