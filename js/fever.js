@@ -16,12 +16,12 @@ export const ANTIPYRETICS = [
     maxMgKg: 15,
     maxDailyMgKg: 75,
     maxDailyMgAbs: 4000,
-    sameIntervalHours: 4,
+    sameIntervalHours: 6,
     minSameIntervalHours: 4,
     crossIntervalHours: 2,
     maxDailyDoses: 5,
     minAgeMonths: 4,
-    note: '4~6시간 간격, 24시간 최대 5회 (75mg/kg/일 이내)',
+    note: '기본 6시간 간격 권장 (4시간 경과 시 주의 가능), 24시간 최대 5회 (75mg/kg/일 이내)',
   },
   {
     key: 'ibu',
@@ -185,12 +185,14 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
   const specOf = (m) => ANTIPYRETICS.find((a) => a.key === m.drugKey)
     || (m.group === 'NSAID' ? ANTIPYRETICS[1] : ANTIPYRETICS[0]);
 
-  // 최근 24시간 계열별 누적량·횟수 (해열제 APAP/NSAID vs 코감기 시럽 RHINITIS 분리 집계)
+  // 상단 실시간 약물 알람 유효 시간: 복용 후 6시간 이내만 상단 알람 표시 (24시간 누적 횟수·용량 집계는 24h 유지)
+  const ACTIVE_ALARM_MS = 6 * 3600 * 1000;
   const since24h = nowMs - 24 * 3600 * 1000;
+  const since6h = nowMs - ACTIVE_ALARM_MS;
   const recent24 = logs.filter((m) => m.ms >= since24h);
   const isFeverMed = (m) => m.group === 'APAP' || m.group === 'NSAID' || (!m.group && m.drugKey !== 'nose_s');
-  const feverMedLogs = logs.filter(isFeverMed);
   const fever24 = recent24.filter(isFeverMed);
+  const feverActive6 = fever24.filter((m) => m.ms >= since6h);
 
   const w = Number(weightKg) || 10;
   const apap24Logs = fever24.filter((m) => specOf(m).group === 'APAP');
@@ -212,7 +214,7 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
     return sum + ((Number(m.doseMg) || 0) / maxMg) * 100;
   }, 0));
 
-  // 코감기 시럽(콜대원 노즈에스) 독립 타이머 및 24시간 횟수·용량(최대 4회) 추적
+  // 코감기 시럽(콜대원 노즈에스): 24시간 누적(최대 4회)은 24h 추적하되, 상단 알람 바는 6시간 경과 시 자동 해제
   const noseSpec = ANTIPYRETICS.find((a) => a.key === 'nose_s');
   const noseDose = noseSpec ? calcDrugDose(noseSpec, w, childBirthDate, todayIso) : { maxDailyMl: 20 };
   const noseLogs = logs.filter((m) => m.drugKey === 'nose_s' || m.group === 'RHINITIS');
@@ -233,7 +235,7 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
     const nNextAt = lastNose.ms + 4 * 3600 * 1000;
     nose = {
       ...nose,
-      hasRecent: nElapsed <= 24 * 3600 * 1000,
+      hasRecent: nElapsed >= 0 && nElapsed < ACTIVE_ALARM_MS,
       last: lastNose,
       atHm: fmtHM(lastNose.ms),
       elapsedLabel: fmtElapsed(nElapsed),
@@ -243,17 +245,16 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
     };
   }
 
-  // 최근 24시간 내 복용한 해열제 종류별(🔴/🔵/🟣) 경과 시간, 24h 한도 및 6h 권장·4h 주의 타이머 (최신 복용순)
+  // 최근 6시간 내 복용한 해열제만 상단 약물 알람 바로 표시 (6시간이 지나면 자동으로 사라짐)
   const seenKeys = new Set();
   const activeAntipyretics = [];
-  fever24.forEach((m) => {
+  feverActive6.forEach((m) => {
     const dSpec = specOf(m);
     if (seenKeys.has(dSpec.key)) return;
     seenKeys.add(dSpec.key);
 
     const dElapsed = nowMs - m.ms;
-    // 같은 계열(특히 NSAID: 부루펜·맥시부펜)은 가장 최근 동일계열 복용 시각을 기준으로 재복용 간격을 공유
-    const groupLast = fever24.find((x) => specOf(x).group === dSpec.group) || m;
+    const groupLast = feverActive6.find((x) => specOf(x).group === dSpec.group) || m;
     const minHours = dSpec.minSameIntervalHours || dSpec.sameIntervalHours;
     const dRecAt = groupLast.ms + dSpec.sameIntervalHours * 3600 * 1000;
     const dMinAt = groupLast.ms + minHours * 3600 * 1000;
@@ -299,7 +300,8 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
     });
   });
 
-  const last = feverMedLogs[0] || null;
+  // 마지막 해열제 복용 후 6시간이 지나면 상단 교차·동일 타이머 알람도 자동 초기화
+  const last = feverActive6[0] || null;
   if (!last) {
     return {
       hasRecent: nose.hasRecent,
@@ -320,8 +322,8 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
   const spec = specOf(last);
   const elapsedMs = nowMs - last.ms;
 
-  // 반대 계열을 이전에 이미 복용한 적이 있다면 그 계열의 권장(6h/4h) 및 최소(4h) 재복용 간격도 함께 반영
-  const oppLast = feverMedLogs.find((m) => specOf(m).group !== spec.group);
+  // 반대 계열을 최근 6시간 내에 복용한 적이 있다면 그 계열의 권장(6h) 및 최소(4h) 재복용 간격도 함께 반영
+  const oppLast = feverActive6.find((m) => specOf(m).group !== spec.group);
   const oppSpec = oppLast ? specOf(oppLast) : null;
   const oppRecReadyMs = oppLast && oppSpec ? oppLast.ms + oppSpec.sameIntervalHours * 3600 * 1000 : 0;
   const oppMinReadyMs = oppLast && oppSpec
@@ -349,7 +351,7 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
     : '';
 
   return {
-    hasRecent: elapsedMs <= 24 * 3600 * 1000 || nose.hasRecent,
+    hasRecent: true,
     last,
     lastAtHm: fmtHM(last.ms),
     activeAntipyretics,
