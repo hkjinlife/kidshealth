@@ -43,11 +43,13 @@ export const ANTIPYRETICS = [
   {
     key: 'dex',
     group: 'NSAID', // NSAID 계열 (이부프로펜과 동일 계열 취급!)
+    isAntipyretic: true,
     groupLabel: '덱시부프로펜 (NSAID 계열)',
     color: '#6d4aff',
     badgeClass: 'drug-dex',
     name: '맥시부펜 시럽 / 애니펜 시럽',
     shortName: '덱시부프로펜 (12mg/mL)',
+    defaultProduct: '덱시부프로펜',
     concMgPerMl: 12, // 100mL 중 1.2g
     minMgKg: 5,
     recMgKg: 6,
@@ -58,6 +60,24 @@ export const ANTIPYRETICS = [
     crossIntervalHours: 2,
     minAgeMonths: 6,
     note: '4~6시간 간격 (생후 6개월 이상). 부루펜·이부펜과 교차복용 금지!',
+  },
+  {
+    key: 'nose_s',
+    group: 'RHINITIS', // 코감기 시럽 (해열 성분 없음, 해열제 교차 타이머와 독립 작동)
+    isAntipyretic: false,
+    dosingMode: 'tiered',
+    groupLabel: '코감기 시럽 (비충혈제거·항히스타민)',
+    color: '#059669',
+    badgeClass: 'drug-nose',
+    name: '콜대원키즈 노즈에스시럽 (초록 · 콧물·코막힘)',
+    shortName: '콜대원 노즈에스 (5mL/포)',
+    defaultProduct: '콜대원 노즈에스',
+    concMgPerMl: 3, // 슈도에페드린염산염 15mg/5mL (클로르페니라민말레산염 1mg/5mL 복합)
+    sameIntervalHours: 4,
+    crossIntervalHours: 0,
+    maxDailyDoses: 4,
+    minAgeMonths: 24, // 식약처 기준 만 2세 미만 원칙적 투여 금지 (필요 시 의사 진료)
+    note: '4~6시간 간격, 24시간 최대 4회 (해열 성분 없음 · 다른 감기약과 중복 주의)',
   },
 ];
 
@@ -76,6 +96,30 @@ export function calcDrugDose(spec, weightKg, childBirthDate, todayIso) {
   if (w <= 0) {
     return { ...spec, valid: false, ageAllowed };
   }
+
+  // 식약처 연령·체중 구간별 정량 시럽 (콜대원키즈 노즈에스: 11~21kg/만2~5세 5mL, 22~43kg/만6~11세 10mL, 44kg+/만12세+ 20mL)
+  if (spec.dosingMode === 'tiered') {
+    let recMl = 5;
+    if (w >= 44 || ageM >= 144) recMl = 20;
+    else if (w >= 22 || ageM >= 72) recMl = 10;
+    const minMl = Number((recMl * 0.5).toFixed(1));
+    const maxMl = recMl;
+    const maxDailyMl = recMl * (spec.maxDailyDoses || 4);
+    const maxDailyMg = Math.round(maxDailyMl * spec.concMgPerMl);
+    return {
+      ...spec,
+      valid: true,
+      ageAllowed,
+      weightKg: w,
+      minMl,
+      recMl,
+      maxMl,
+      recMg: Math.round(recMl * spec.concMgPerMl),
+      maxDailyMg,
+      maxDailyMl,
+    };
+  }
+
   const minMl = (w * spec.minMgKg) / spec.concMgPerMl;
   const recMlRaw = (w * spec.recMgKg) / spec.concMgPerMl;
   const maxMl = (w * spec.maxMgKg) / spec.concMgPerMl;
@@ -127,13 +171,12 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
     .filter((m) => !Number.isNaN(m.ms))
     .sort((a, b) => b.ms - a.ms);
 
-  // 최근 24시간 계열별 누적량
+  // 최근 24시간 계열별 누적량 (해열제 APAP/NSAID vs 코감기 시럽 RHINITIS 분리 집계)
   const since24h = nowMs - 24 * 3600 * 1000;
   const recent24 = logs.filter((m) => m.ms >= since24h);
 
   const apap24Mg = recent24.filter((m) => m.group === 'APAP').reduce((s, m) => s + (Number(m.doseMg) || 0), 0);
   const nsaid24Mg = recent24.filter((m) => m.group === 'NSAID').reduce((s, m) => s + (Number(m.doseMg) || 0), 0);
-  // 이부프로펜과 덱시부프로펜은 일일 최대량 비율(%)로 합산해 안전 한도 계산
   const w = Number(weightKg) || 10;
   const apapPct = Math.round((apap24Mg / Math.min(4000, w * 75)) * 100);
   const nsaidPct = Math.round(recent24.filter((m) => m.group === 'NSAID').reduce((sum, m) => {
@@ -142,11 +185,38 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
     return sum + ((Number(m.doseMg) || 0) / maxMg) * 100;
   }, 0));
 
-  const last = logs[0] || null;
+  // 코감기 시럽(콜대원 노즈에스) 독립 타이머 및 24시간 횟수(최대 4회) 추적
+  const noseLogs = logs.filter((m) => m.drugKey === 'nose_s' || m.group === 'RHINITIS');
+  const nose24 = recent24.filter((m) => m.drugKey === 'nose_s' || m.group === 'RHINITIS');
+  const lastNose = noseLogs[0] || null;
+  let nose = {
+    hasRecent: false,
+    count24: nose24.length,
+    ml24: Number(nose24.reduce((s, m) => s + (Number(m.doseMl) || 0), 0).toFixed(1)),
+    maxDoses: 4,
+  };
+  if (lastNose) {
+    const nElapsed = nowMs - lastNose.ms;
+    const nNextAt = lastNose.ms + 4 * 3600 * 1000;
+    nose = {
+      ...nose,
+      hasRecent: nElapsed <= 24 * 3600 * 1000,
+      last: lastNose,
+      elapsedLabel: fmtElapsed(nElapsed),
+      sameReady: nowMs >= nNextAt,
+      sameTimeLabel: fmtHM(nNextAt),
+      sameRemainLabel: fmtRemain(nNextAt - nowMs),
+    };
+  }
+
+  // 해열제 교차·동일 타이머는 반드시 해열제(APAP / NSAID) 기록만 기준으로 계산
+  const feverMedLogs = logs.filter((m) => m.group === 'APAP' || m.group === 'NSAID' || (!m.group && m.drugKey !== 'nose_s'));
+  const last = feverMedLogs[0] || null;
   if (!last) {
     return {
-      hasRecent: false,
+      hasRecent: nose.hasRecent,
       last: null,
+      nose,
       apap24Mg: Math.round(apap24Mg),
       nsaid24Mg: Math.round(nsaid24Mg),
       apapPct,
@@ -168,8 +238,9 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
     : '';
 
   return {
-    hasRecent: elapsedMs <= 24 * 3600 * 1000,
+    hasRecent: elapsedMs <= 24 * 3600 * 1000 || nose.hasRecent,
     last,
+    nose,
     spec,
     elapsedLabel: fmtElapsed(elapsedMs),
     crossReady: nowMs >= crossAtMs,

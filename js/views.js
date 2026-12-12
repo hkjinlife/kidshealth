@@ -227,7 +227,7 @@ function renderLockedGate() {
           <label class="field" style="margin:0;">중계기(Cloudflare Worker) 주소
             <input type="url" id="gateWorkerUrl" value="${esc(defUrl)}" placeholder="https://...workers.dev">
           </label>
-          <button type="button" class="btn btn-sm" id="gatePickDriveBtn">기존 구글 계정 로그인 (파일 직접 선택)</button>
+          ${gd.isConfigured() ? `<button type="button" class="btn btn-sm" id="gatePickDriveBtn">기존 구글 계정 로그인 (파일 직접 선택)</button>` : ''}
           ${canUseFileSystem ? `<button type="button" class="btn btn-sm btn-quiet" id="gateLocalBtn">맥 로컬 JSON 파일 열기</button>` : ''}
         </div>
       </details>
@@ -257,16 +257,19 @@ function renderLockedGate() {
     }
   };
 
-  document.getElementById('gatePickDriveBtn').onclick = async () => {
-    try {
-      const picked = await gd.pickFile();
-      if (picked) {
-        await gd.pull({ merge: (inc) => applyIncoming(inc, { mode: 'replace', preferIncoming: true }) });
-        toast('구글 드라이브 파일이 연결되었습니다.');
-        render();
-      }
-    } catch (e) { toast(e.message); }
-  };
+  const gatePickBtn = document.getElementById('gatePickDriveBtn');
+  if (gatePickBtn) {
+    gatePickBtn.onclick = async () => {
+      try {
+        const picked = await gd.pickFile();
+        if (picked) {
+          await gd.pull({ merge: (inc) => applyIncoming(inc, { mode: 'replace', preferIncoming: true }) });
+          toast('구글 드라이브 파일이 연결되었습니다.');
+          render();
+        }
+      } catch (e) { toast(e.message); }
+    };
+  }
 
   const locBtn = document.getElementById('gateLocalBtn');
   if (locBtn) {
@@ -381,7 +384,8 @@ function renderHome() {
           <span>
             🌡️ <b>${esc(c.shortName)}</b>
             ${recentTemp ? ` ${fSum.latest.tempC.toFixed(1)}°C (${esc(fSum.latestElapsed)})` : ''}
-            ${mSum.hasRecent ? ` · 교차 ${esc(mSum.crossRemainLabel)}` : ''}
+            ${mSum.last && mSum.crossRemainLabel ? ` · 교차 ${esc(mSum.crossRemainLabel)}` : ''}
+            ${mSum.nose?.hasRecent ? ` · 노즈에스 ${esc(mSum.nose.sameRemainLabel)}` : ''}
           </span>
           <span class="badge badge-rose">열기 ›</span>
         </button>
@@ -511,6 +515,10 @@ function renderHome() {
         <span class="qt-icon">🚑</span>
         <span class="qt-label">응급·검색</span>
       </button>
+      <button type="button" class="quick-tile" id="quickPdfBtn">
+        <span class="qt-icon">📄</span>
+        <span class="qt-label">PDF 출력</span>
+      </button>
     </div>
   `);
 
@@ -519,6 +527,7 @@ function renderHome() {
   document.getElementById('quickFeverBtn').onclick = () => switchView('fever');
   document.getElementById('quickGrowthBtn').onclick = () => switchView('growth');
   document.getElementById('quickErBtn').onclick = () => switchView('emergency');
+  document.getElementById('quickPdfBtn').onclick = () => openPdfExportSheet({ defaultScope: 'all', defaultChildId: state.ui.child });
 
   appEl.querySelectorAll('[data-jump-fever]').forEach((el) => {
     el.onclick = () => switchView('fever', el.dataset.jumpFever);
@@ -1087,6 +1096,15 @@ function renderFever() {
         </div>
       </div>
 
+      ${mSum.nose?.hasRecent ? `
+        <div style="margin-top:8px;padding:7px 11px;border-radius:12px;background:var(--good-soft);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;">
+          <span>🟢 <b>콜대원 노즈에스 ${mSum.nose.last.doseMl}mL</b> (${esc(mSum.nose.elapsedLabel)})</span>
+          <span style="font-weight:800;color:${mSum.nose.count24 >= 4 ? 'var(--bad)' : 'var(--good)'};">
+            ${mSum.nose.sameReady ? '다음 복용 가능' : `다음 ${esc(mSum.nose.sameRemainLabel)} (${esc(mSum.nose.sameTimeLabel)}~)`} · 24h ${mSum.nose.count24}/4회
+          </span>
+        </div>
+      ` : ''}
+
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;">
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
           <span style="font-size:12.5px;font-weight:800;color:var(--text-2);">📋 최근 열·투약 내역 (${timeline.length})</span>
@@ -1117,9 +1135,13 @@ function renderFever() {
                   </button>
                 `;
               }
-              const dot = row.drugKey === 'apap' ? '🔴' : row.drugKey === 'ibu' ? '🔵' : '🟣';
-              const bg = row.drugKey === 'apap' ? 'var(--rose-soft)' : row.drugKey === 'ibu' ? 'var(--brand-soft)' : 'var(--purple-soft)';
-              const sub = [row.by, row.memo].filter(Boolean).join(' · ') || `${row.doseMg}mg`;
+              const dot = row.drugKey === 'apap' ? '🔴' : row.drugKey === 'ibu' ? '🔵' : (row.drugKey === 'nose_s' ? '🟢' : '🟣');
+              const bg = row.drugKey === 'apap'
+                ? 'var(--rose-soft)'
+                : row.drugKey === 'ibu'
+                  ? 'var(--brand-soft)'
+                  : (row.drugKey === 'nose_s' ? 'var(--good-soft)' : 'var(--purple-soft)');
+              const sub = [row.by, row.memo].filter(Boolean).join(' · ') || (row.drugKey === 'nose_s' ? '코감기 시럽' : `${row.doseMg}mg`);
               return `
                 <button type="button" class="flog-row" data-flog-kind="med" data-flog-id="${esc(row.id)}">
                   <span class="flog-left">
@@ -1140,10 +1162,11 @@ function renderFever() {
     </section>
   `);
 
-  // 2순위 바로 아래: 원터치 빠른 기록 4타일 (체온 + 빨강/파랑/보라 자동 용량)
+  // 2순위 바로 아래: 원터치 빠른 기록 5타일 (체온 + 해열제 3종 + 콜대원 노즈에스)
   const dApap = doses.find((d) => d.key === 'apap');
   const dIbu = doses.find((d) => d.key === 'ibu');
   const dDex = doses.find((d) => d.key === 'dex');
+  const dNose = doses.find((d) => d.key === 'nose_s');
 
   parts.push(`
     <section class="card">
@@ -1157,7 +1180,7 @@ function renderFever() {
         <button type="button" class="btn btn-sm btn-quiet" style="color:var(--brand);padding:2px 6px;" id="openDoseGuideBtn">ⓘ 용량·24h 한도</button>
       </div>
 
-      <div class="quick-med-4">
+      <div class="quick-med-5">
         <button type="button" class="qmed-btn temp" id="openTempSheetBtn">
           <span class="qmed-top">🌡️ 체온</span>
           <span class="qmed-lbl">체온 기록</span>
@@ -1173,6 +1196,10 @@ function renderFever() {
         <button type="button" class="qmed-btn dex" data-open-med="dex">
           <span class="qmed-top">🟣 ${dDex.ageAllowed ? `${dDex.recMl}mL` : '6m미만'}</span>
           <span class="qmed-lbl">맥시부펜</span>
+        </button>
+        <button type="button" class="qmed-btn nose" data-open-med="nose_s">
+          <span class="qmed-top">🟢 ${dNose.ageAllowed ? `${dNose.recMl}mL` : '2세미만'}</span>
+          <span class="qmed-lbl">콜대원 노즈에스</span>
         </button>
       </div>
     </section>
@@ -1337,7 +1364,8 @@ function openTempInputSheet(child) {
 }
 
 function openQuickMedSheet(child, doseObj, currentWeight) {
-  if (!doseObj.ageAllowed) {
+  const isNose = doseObj.key === 'nose_s' || doseObj.group === 'RHINITIS';
+  if (!doseObj.ageAllowed && !isNose) {
     showSheet(
       `⚠️ ${esc(doseObj.shortName)} 연령 주의`,
       `${esc(child.shortName)} 기준`,
@@ -1345,9 +1373,9 @@ function openQuickMedSheet(child, doseObj, currentWeight) {
     );
     return;
   }
-  const dot = doseObj.key === 'apap' ? '🔴' : doseObj.key === 'ibu' ? '🔵' : '🟣';
-  const btnCls = doseObj.key === 'apap' ? 'btn-rose' : doseObj.key === 'ibu' ? 'btn-primary' : 'btn-purple';
-  const defaultProd = doseObj.shortName.split(' ')[0];
+  const dot = doseObj.key === 'apap' ? '🔴' : doseObj.key === 'ibu' ? '🔵' : (isNose ? '🟢' : '🟣');
+  const btnCls = doseObj.key === 'apap' ? 'btn-rose' : doseObj.key === 'ibu' ? 'btn-primary' : (isNose ? 'btn-good' : 'btn-purple');
+  const defaultProd = doseObj.defaultProduct || doseObj.shortName.split(' ')[0];
 
   const chipCandidates = [];
   const addChip = (label, val) => {
@@ -1356,24 +1384,41 @@ function openQuickMedSheet(child, doseObj, currentWeight) {
       chipCandidates.push({ label, val: num });
     }
   };
-  if (doseObj.minMl <= 5 && doseObj.maxMl >= 4.5) addChip('5mL (1포)', 5);
-  if (doseObj.minMl <= 6 && doseObj.maxMl >= 5.5) addChip('6mL', 6);
-  addChip(`권장 ${doseObj.recMl}mL`, doseObj.recMl);
-  addChip(`최대 ${doseObj.maxMl}mL`, doseObj.maxMl);
+  if (isNose) {
+    addChip('2.5mL (반포)', 2.5);
+    addChip('5mL (1포)', 5);
+    if (doseObj.recMl >= 10) addChip('10mL (2포)', 10);
+  } else {
+    if (doseObj.minMl <= 5 && doseObj.maxMl >= 4.5) addChip('5mL (1포)', 5);
+    if (doseObj.minMl <= 6 && doseObj.maxMl >= 5.5) addChip('6mL', 6);
+    addChip(`권장 ${doseObj.recMl}mL`, doseObj.recMl);
+    addChip(`최대 ${doseObj.maxMl}mL`, doseObj.maxMl);
+  }
+
+  const subtitleTxt = isNose
+    ? `${currentWeight}kg 기준 1회 권장 ${doseObj.recMl}mL (4~6시간 간격 · 24시간 최대 4회 · 해열성분 없음)`
+    : `${currentWeight}kg 기준 권장 ${doseObj.recMl}mL (허용 ${doseObj.minMl}~${doseObj.maxMl}mL · 일 최대 ${doseObj.maxDailyMl}mL)`;
+
+  const defaultHintTxt = isNose
+    ? `1회 정량 ${doseObj.recMl}mL (24시간 최대 4회/${doseObj.maxDailyMl}mL · 다른 감기약 중복 주의)`
+    : `1회 허용 범위 ${doseObj.minMl}~${doseObj.maxMl}mL (일 최대 ${doseObj.maxDailyMl}mL)`;
 
   showSheet(
     `${dot} ${esc(child.shortName)} · ${esc(doseObj.shortName)}`,
-    `${currentWeight}kg 기준 권장 ${doseObj.recMl}mL (허용 ${doseObj.minMl}~${doseObj.maxMl}mL · 일 최대 ${doseObj.maxDailyMl}mL)`,
+    subtitleTxt,
     `
+      ${!doseObj.ageAllowed && isNose ? `
+        <div class="alert-banner warn" style="margin-bottom:10px;">
+          ⚠️ 식약처 기준 만 2세(24개월) 미만은 원칙적으로 임의 투여하지 않습니다. 의사 처방 용량이 있는 경우에만 아래에 입력해 주세요.
+        </div>
+      ` : ''}
       <form id="directMedForm">
         <label class="field">실제 먹인 용량 (mL)
           <input type="number" step="0.1" min="0.1" max="50" inputmode="decimal" id="qmMl"
-            value="" placeholder="먹인 용량 직접 입력 (예: ${doseObj.minMl}~${doseObj.maxMl})"
+            value="" placeholder="먹인 용량 직접 입력 (예: ${isNose ? doseObj.recMl : `${doseObj.minMl}~${doseObj.maxMl}`})"
             style="font-size:21px !important;font-weight:900;padding:11px 13px;">
         </label>
-        <div id="qmDoseHint" class="muted" style="margin:-4px 0 8px;">
-          1회 허용 범위 ${doseObj.minMl}~${doseObj.maxMl}mL (일 최대 ${doseObj.maxDailyMl}mL)
-        </div>
+        <div id="qmDoseHint" class="muted" style="margin:-4px 0 8px;">${esc(defaultHintTxt)}</div>
         <div class="chip-bar" style="margin-bottom:11px;">
           ${chipCandidates.map((c) => `
             <button type="button" class="chip-btn" data-fill-ml="${c.val}">${esc(c.label)}</button>
@@ -1403,7 +1448,17 @@ function openQuickMedSheet(child, doseObj, currentWeight) {
     const v = parseFloat(mlInp.value);
     if (!v || v <= 0) {
       hintEl.style.color = 'var(--text-3)';
-      hintEl.textContent = `1회 허용 범위 ${doseObj.minMl}~${doseObj.maxMl}mL (일 최대 ${doseObj.maxDailyMl}mL)`;
+      hintEl.textContent = defaultHintTxt;
+      return;
+    }
+    if (isNose) {
+      if (v > doseObj.maxMl) {
+        hintEl.style.color = 'var(--bad)';
+        hintEl.textContent = `⚠️ 입력량 ${v}mL가 연령·체중 기준 1회 정량(${doseObj.maxMl}mL)을 초과합니다.`;
+      } else {
+        hintEl.style.color = 'var(--text-2)';
+        hintEl.textContent = `입력 용량 ${v}mL (슈도에페드린 ${(v * 3).toFixed(1)}mg · 클로르페니라민 ${(v * 0.2).toFixed(1)}mg)`;
+      }
       return;
     }
     const mg = Math.round(v * doseObj.concMgPerMl);
@@ -1482,11 +1537,24 @@ function openDoseGuideSheet(child, currentWeight, doses, mSum) {
           </div>
           <div class="gauge-bar"><i style="width:${Math.min(100, mSum.nsaidPct)}%;background:${mSum.nsaidPct >= 85 ? 'var(--bad)' : 'var(--brand)'}"></i></div>
         </div>
+        <div style="padding:9px 12px;border-radius:12px;border:1px solid var(--border);">
+          <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:750;">
+            <span>🟢 콜대원 노즈에스 24시간 복용 횟수 (최대 4회)</span>
+            <span>${mSum.nose?.count24 || 0} / 4회 (${mSum.nose?.ml24 || 0}mL)</span>
+          </div>
+          <div class="gauge-bar"><i style="width:${Math.min(100, ((mSum.nose?.count24 || 0) / 4) * 100)}%;background:${(mSum.nose?.count24 || 0) >= 4 ? 'var(--bad)' : 'var(--good)'}"></i></div>
+        </div>
       </div>
 
       <div style="font-size:12.5px;line-height:1.6;display:flex;flex-direction:column;gap:6px;">
         ${doses.map((d) => {
-          const dot = d.key === 'apap' ? '🔴' : d.key === 'ibu' ? '🔵' : '🟣';
+          const dot = d.key === 'apap' ? '🔴' : d.key === 'ibu' ? '🔵' : (d.key === 'nose_s' ? '🟢' : '🟣');
+          if (d.key === 'nose_s') {
+            return `<div style="padding:9px 11px;border-radius:12px;background:var(--subtle);">
+              <b>${dot} ${esc(d.shortName)}</b> (콧물·코막힘 · 해열성분 없음)<br>
+              1회 정량 <b>${d.recMl}mL</b> · 24시간 최대 4회(${d.maxDailyMl}mL) · 4~6시간 간격 (만 2세 이상)
+            </div>`;
+          }
           return `<div style="padding:9px 11px;border-radius:12px;background:var(--subtle);">
             <b>${dot} ${esc(d.shortName)}</b> (${d.concMgPerMl}mg/mL)<br>
             권장 <b>${d.recMl}mL</b> · 허용 ${d.minMl}~${d.maxMl}mL · 일 최대 ${d.maxDailyMl}mL (${d.sameIntervalHours}시간 간격)
@@ -1614,10 +1682,11 @@ function openFeverLogDetailSheet(kind, id) {
     `💊 투약 기록 수정`,
     `기준 체중 ${wUsed}kg · 시각이나 용량을 바꾸면 복용 간격 타이머도 자동 갱신됩니다.`,
     `
-      <div class="seg-3" style="margin-bottom:10px;" id="emDrugSeg">
+      <div class="seg-4" style="margin-bottom:10px;" id="emDrugSeg">
         <button type="button" class="seg-btn ${selectedKey === 'apap' ? 'is-active' : ''}" data-em-drug="apap">🔴 챔프·타이레놀</button>
         <button type="button" class="seg-btn ${selectedKey === 'ibu' ? 'is-active' : ''}" data-em-drug="ibu">🔵 부루펜·파랑</button>
         <button type="button" class="seg-btn ${selectedKey === 'dex' ? 'is-active' : ''}" data-em-drug="dex">🟣 맥시부펜</button>
+        <button type="button" class="seg-btn ${selectedKey === 'nose_s' ? 'is-active' : ''}" data-em-drug="nose_s">🟢 콜대원 노즈</button>
       </div>
       <div class="row-2">
         <label class="field">복용량 (mL)
@@ -1655,8 +1724,10 @@ function openFeverLogDetailSheet(kind, id) {
       const nextSpec = ANTIPYRETICS.find((a) => a.key === selectedKey) || ANTIPYRETICS[0];
       modalRoot.querySelectorAll('[data-em-drug]').forEach((x) => x.classList.toggle('is-active', x.dataset.emDrug === selectedKey));
       const prodInp = document.getElementById('emProd');
-      if (!prodInp.value || prodInp.value === prevSpec?.shortName.split(' ')[0]) {
-        prodInp.value = nextSpec.shortName.split(' ')[0];
+      const prevDefault = prevSpec?.defaultProduct || prevSpec?.shortName.split(' ')[0];
+      const nextDefault = nextSpec?.defaultProduct || nextSpec?.shortName.split(' ')[0];
+      if (!prodInp.value || prodInp.value === prevDefault || prodInp.value === prevSpec?.shortName.split(' ')[0]) {
+        prodInp.value = nextDefault;
       }
     };
   });
@@ -1665,7 +1736,7 @@ function openFeverLogDetailSheet(kind, id) {
     const ml = parseFloat(document.getElementById('emMl').value);
     if (!ml || ml <= 0 || ml > 60) { toast('올바른 복용량(mL)을 입력해 주세요.'); return; }
     const spec = ANTIPYRETICS.find((a) => a.key === selectedKey) || ANTIPYRETICS[0];
-    const prod = document.getElementById('emProd').value.trim() || spec.shortName.split(' ')[0];
+    const prod = document.getElementById('emProd').value.trim() || spec.defaultProduct || spec.shortName.split(' ')[0];
     upsertRecord('medLogs', {
       ...row,
       childId: child?.id || row.childId,
@@ -2310,7 +2381,7 @@ function renderSettings() {
             JSON 불러와 합치기
             <input type="file" id="importJsonInput" accept=".json,application/json" hidden>
           </label>
-          <button type="button" class="btn btn-sm" id="gdPickBtn">구글 파일 선택기 열기</button>
+          ${gd.isConfigured() ? `<button type="button" class="btn btn-sm" id="gdPickBtn">구글 파일 선택기 열기</button>` : ''}
           ${canUseFileSystem ? `<button type="button" class="btn btn-sm" id="connectLocalBtn">맥 로컬 파일 연결</button>` : ''}
         </div>
       </details>
@@ -2433,16 +2504,19 @@ function renderSettings() {
       render();
     } catch (err) { toast(err.message); }
   };
-  document.getElementById('gdPickBtn').onclick = async () => {
-    try {
-      const f = await gd.pickFile();
-      if (f) {
-        await gd.pull({ merge: (inc) => applyIncoming(inc, { mode: 'merge', preferIncoming: true }) });
-        toast('구글 드라이브 파일을 연결했습니다.');
-        render();
-      }
-    } catch (e) { toast(e.message); }
-  };
+  const gdPickBtn = document.getElementById('gdPickBtn');
+  if (gdPickBtn) {
+    gdPickBtn.onclick = async () => {
+      try {
+        const f = await gd.pickFile();
+        if (f) {
+          await gd.pull({ merge: (inc) => applyIncoming(inc, { mode: 'merge', preferIncoming: true }) });
+          toast('구글 드라이브 파일을 연결했습니다.');
+          render();
+        }
+      } catch (e) { toast(e.message); }
+    };
+  }
   const localBtn = document.getElementById('connectLocalBtn');
   if (localBtn) {
     localBtn.onclick = async () => {

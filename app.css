@@ -304,7 +304,16 @@ h3 { font-size: 12.5px; margin: 0; font-weight: 800; color: var(--text-3); lette
 .quick-med-4 {
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px;
 }
-@media (max-width: 375px) {
+.quick-med-5 {
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 7px;
+}
+.quick-med-5 > .qmed-btn:nth-child(-n+3) { grid-column: span 2; }
+.quick-med-5 > .qmed-btn:nth-child(n+4) { grid-column: span 3; }
+@media (min-width: 580px) {
+  .quick-med-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .quick-med-5 > .qmed-btn { grid-column: span 1 !important; }
+}
+@media (max-width: 350px) {
   .quick-med-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .qmed-btn {
@@ -316,6 +325,7 @@ h3 { font-size: 12.5px; margin: 0; font-weight: 800; color: var(--text-3); lette
 .qmed-btn.apap { background: var(--rose-soft); border-color: color-mix(in srgb, var(--rose) 35%, transparent); color: var(--rose); }
 .qmed-btn.ibu { background: var(--brand-soft); border-color: color-mix(in srgb, var(--brand) 35%, transparent); color: var(--brand); }
 .qmed-btn.dex { background: var(--purple-soft); border-color: color-mix(in srgb, var(--purple) 35%, transparent); color: var(--purple); }
+.qmed-btn.nose { background: var(--good-soft); border-color: color-mix(in srgb, var(--good) 35%, transparent); color: var(--good); }
 .qmed-top { font-size: 14px; font-weight: 900; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .qmed-lbl { font-size: 11px; font-weight: 750; white-space: nowrap; }
 
@@ -378,7 +388,10 @@ h3 { font-size: 12.5px; margin: 0; font-weight: 800; color: var(--text-3); lette
   .home-kids-grid.two-cols { grid-template-columns: 1fr 1fr; align-items: start; }
 }
 .quick-actions-grid {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 11px;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; margin-bottom: 11px;
+}
+@media (max-width: 350px) {
+  .quick-actions-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .quick-tile {
   background: var(--card); border: 1px solid var(--border); border-radius: 17px;
@@ -442,6 +455,10 @@ label.field { display: block; font-size: 12px; color: var(--text-2); margin-bott
 .chip-btn.is-active { background: var(--brand); border-color: var(--brand); color: #fff; }
 
 .seg-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.seg-4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+@media (min-width: 480px) {
+  .seg-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 .seg-btn {
   border: 1px solid var(--border); background: var(--subtle); color: var(--text-2);
   font-family: inherit; font-size: 12px; font-weight: 800; padding: 8px 6px; border-radius: 12px;

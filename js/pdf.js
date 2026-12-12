@@ -460,7 +460,7 @@ function drawFeverAndMedChart(doc, feverRows, medRows) {
   const medTrackY = plotY + plotH + 12;
   meds.forEach((m, idx) => {
     const mx = xOf(m.ms);
-    const col = m.drugKey === 'apap' ? '#e11d48' : (m.drugKey === 'ibu' ? '#2563eb' : '#7c3aed');
+    const col = m.drugKey === 'apap' ? '#e11d48' : (m.drugKey === 'ibu' ? '#2563eb' : (m.drugKey === 'nose_s' ? '#059669' : '#7c3aed'));
     ctx.save();
     ctx.strokeStyle = `${col}55`;
     ctx.setLineDash([2, 2]);
@@ -488,7 +488,7 @@ function drawFeverAndMedChart(doc, feverRows, medRows) {
   // 범례
   setFont(ctx, '600', 8);
   ctx.fillStyle = '#475569';
-  const legend = '● 체온(°C)    ● 아세트아미노펜(빨강)    ● 이부프로펜(파랑)    ● 덱시부프로펜(보라)';
+  const legend = '● 체온(°C)   ● 아세트아미노펜(빨강)   ● 이부프로펜(파랑)   ● 덱시부프로펜(보라)   ● 노즈에스(초록)';
   ctx.fillText(legend, plotX, by + 11);
 
   doc.y += boxH + 12;
@@ -656,12 +656,13 @@ function appendFeverReportForChild(doc, child, periodDays, todayIso) {
         note: [r.by ? `[${r.by}]` : '', ...(r.symptoms || []), r.memo].filter(Boolean).join(' · '),
       };
     }
-    const col = r.drugKey === 'apap' ? '#e11d48' : (r.drugKey === 'ibu' ? '#2563eb' : '#7c3aed');
+    const isNose = r.drugKey === 'nose_s' || r.group === 'RHINITIS';
+    const col = r.drugKey === 'apap' ? '#e11d48' : (r.drugKey === 'ibu' ? '#2563eb' : (isNose ? '#059669' : '#7c3aed'));
     return {
       at: dt,
-      type: { text: '해열제 투약', color: col, bold: true },
-      val: { text: `${r.doseMl} mL (${r.doseMg}mg)`, bold: true },
-      detail: `${r.productName || ''} (${r.concMgPerMl}mg/mL)`,
+      type: { text: isNose ? '코감기약 투약' : '해열제 투약', color: col, bold: true },
+      val: { text: isNose ? `${r.doseMl} mL` : `${r.doseMl} mL (${r.doseMg}mg)`, bold: true },
+      detail: isNose ? `${r.productName || '콜대원 노즈에스'}` : `${r.productName || ''} (${r.concMgPerMl}mg/mL)`,
       note: [r.by ? `[${r.by}]` : '', r.memo].filter(Boolean).join(' · '),
     };
   });
