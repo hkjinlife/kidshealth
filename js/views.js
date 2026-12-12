@@ -19,6 +19,7 @@ import {
   emState, fetchEmergencyInfo, searchEmergencyInfo, clearEmergencySearch,
   buildNavLinks, getCurrentGps,
 } from './emergency.js';
+import { exportHealthReportPdf } from './pdf.js';
 
 const appEl = document.getElementById('app');
 const modalRoot = document.getElementById('modalRoot');
@@ -759,6 +760,13 @@ function openVaccOptionsModal(childId) {
           <option value="rv5" ${opts.rotaType === 'rv5' ? 'selected' : ''}>로타텍 (RV5 · 총 3회)</option>
         </select>
       </label>
+      <label class="field">폐렴구균 단백결합백신
+        <select id="voPcv">
+          <option value="pcv20" ${opts.pcvType === 'pcv20' ? 'selected' : ''}>PCV20 (프리베나20 · 20가)</option>
+          <option value="pcv15" ${!opts.pcvType || opts.pcvType === 'pcv15' ? 'selected' : ''}>PCV15 (박스뉴반스 · 15가)</option>
+          <option value="pcv13" ${opts.pcvType === 'pcv13' ? 'selected' : ''}>PCV13 (프리베나13 · 13가)</option>
+        </select>
+      </label>
       <label class="field">일본뇌염 백신
         <select id="voJev">
           <option value="ijev" ${opts.jevType === 'ijev' ? 'selected' : ''}>불활성화 사백신 (총 5회)</option>
@@ -772,6 +780,7 @@ function openVaccOptionsModal(childId) {
     child.vaccOptions ||= {};
     child.vaccOptions.dtapCombo = document.getElementById('voCombo').value;
     child.vaccOptions.rotaType = document.getElementById('voRota').value;
+    child.vaccOptions.pcvType = document.getElementById('voPcv').value;
     child.vaccOptions.jevType = document.getElementById('voJev').value;
     touch();
     closeModal();
@@ -1079,10 +1088,14 @@ function renderFever() {
       </div>
 
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;">
-        <span style="font-size:12.5px;font-weight:800;color:var(--text-2);">📋 최근 열·투약 내역 (${timeline.length})</span>
-        ${mSum.forbiddenNotice
-          ? `<span class="badge badge-bad">⚠️ 파랑·보라 상호 교차금지</span>`
-          : `<span class="muted">항목 클릭 시 상세·삭제</span>`}
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span style="font-size:12.5px;font-weight:800;color:var(--text-2);">📋 최근 열·투약 내역 (${timeline.length})</span>
+          <span class="muted">눌러서 수정</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          ${mSum.forbiddenNotice ? `<span class="badge badge-bad">⚠️ 파랑·보라 교차금지</span>` : ''}
+          <button type="button" class="btn btn-sm" id="feverPdfExportBtn">📄 PDF</button>
+        </div>
       </div>
 
       ${timeline.length === 0
@@ -1191,6 +1204,7 @@ function renderFever() {
 
   document.getElementById('openTempSheetBtn').onclick = () => openTempInputSheet(child);
   document.getElementById('openDoseGuideBtn').onclick = () => openDoseGuideSheet(child, currentWeight, doses, mSum);
+  document.getElementById('feverPdfExportBtn').onclick = () => openPdfExportSheet({ defaultScope: 'fever', defaultChildId: child.id });
 
   appEl.querySelectorAll('[data-open-med]').forEach((btn) => {
     btn.onclick = () => {
@@ -1335,67 +1349,108 @@ function openQuickMedSheet(child, doseObj, currentWeight) {
   const btnCls = doseObj.key === 'apap' ? 'btn-rose' : doseObj.key === 'ibu' ? 'btn-primary' : 'btn-purple';
   const defaultProd = doseObj.shortName.split(' ')[0];
 
+  const chipCandidates = [];
+  const addChip = (label, val) => {
+    const num = Number(val);
+    if (num > 0 && !chipCandidates.some((c) => Math.abs(c.val - num) < 0.05)) {
+      chipCandidates.push({ label, val: num });
+    }
+  };
+  if (doseObj.minMl <= 5 && doseObj.maxMl >= 4.5) addChip('5mL (1포)', 5);
+  if (doseObj.minMl <= 6 && doseObj.maxMl >= 5.5) addChip('6mL', 6);
+  addChip(`권장 ${doseObj.recMl}mL`, doseObj.recMl);
+  addChip(`최대 ${doseObj.maxMl}mL`, doseObj.maxMl);
+
   showSheet(
     `${dot} ${esc(child.shortName)} · ${esc(doseObj.shortName)}`,
     `${currentWeight}kg 기준 권장 ${doseObj.recMl}mL (허용 ${doseObj.minMl}~${doseObj.maxMl}mL · 일 최대 ${doseObj.maxDailyMl}mL)`,
     `
-      <button type="button" class="btn ${btnCls}" style="width:100%;padding:13px;font-size:15px;margin-bottom:12px;" id="instantMedBtn">
-        ✓ 지금 ${doseObj.recMl}mL 복용 바로 기록
-      </button>
-      <details class="fold">
-        <summary>복용량·시각·제품명 수정해서 기록하기</summary>
-        <div style="padding-top:8px;">
-          <div class="row-2">
-            <label class="field">복용량 (mL)
-              <input type="number" step="0.1" id="qmMl" value="${doseObj.recMl}">
-            </label>
-            <label class="field">복용 시각
-              <input type="datetime-local" id="qmAt" value="${localDateTimeValue()}">
-            </label>
-          </div>
-          <div class="row-2">
-            <label class="field">제품명
-              <input type="text" id="qmProd" value="${esc(defaultProd)}">
-            </label>
-            <label class="field">메모
-              <input type="text" id="qmMemo" placeholder="선택">
-            </label>
-          </div>
-          <button type="button" class="btn" style="width:100%;" id="customMedSaveBtn">수정 내용으로 저장</button>
+      <form id="directMedForm">
+        <label class="field">실제 먹인 용량 (mL)
+          <input type="number" step="0.1" min="0.1" max="50" inputmode="decimal" id="qmMl"
+            value="" placeholder="먹인 용량 직접 입력 (예: ${doseObj.minMl}~${doseObj.maxMl})"
+            style="font-size:21px !important;font-weight:900;padding:11px 13px;">
+        </label>
+        <div id="qmDoseHint" class="muted" style="margin:-4px 0 8px;">
+          1회 허용 범위 ${doseObj.minMl}~${doseObj.maxMl}mL (일 최대 ${doseObj.maxDailyMl}mL)
         </div>
-      </details>
+        <div class="chip-bar" style="margin-bottom:11px;">
+          ${chipCandidates.map((c) => `
+            <button type="button" class="chip-btn" data-fill-ml="${c.val}">${esc(c.label)}</button>
+          `).join('')}
+        </div>
+        <div class="row-2">
+          <label class="field">복용 시각
+            <input type="datetime-local" id="qmAt" value="${localDateTimeValue()}">
+          </label>
+          <label class="field">제품명
+            <input type="text" id="qmProd" value="${esc(defaultProd)}">
+          </label>
+        </div>
+        <label class="field">메모 (선택)
+          <input type="text" id="qmMemo" placeholder="예: 스틱 1포, 일부 뱉음 등">
+        </label>
+        <button type="submit" class="btn ${btnCls}" style="width:100%;padding:13px;font-size:14.5px;margin-top:4px;">
+          ✓ 복용 기록 저장
+        </button>
+      </form>
     `,
   );
 
-  const recordMed = (ml, atVal, prod, memo) => {
+  const mlInp = document.getElementById('qmMl');
+  const hintEl = document.getElementById('qmDoseHint');
+  const updateHint = () => {
+    const v = parseFloat(mlInp.value);
+    if (!v || v <= 0) {
+      hintEl.style.color = 'var(--text-3)';
+      hintEl.textContent = `1회 허용 범위 ${doseObj.minMl}~${doseObj.maxMl}mL (일 최대 ${doseObj.maxDailyMl}mL)`;
+      return;
+    }
+    const mg = Math.round(v * doseObj.concMgPerMl);
+    if (v > doseObj.maxMl) {
+      hintEl.style.color = 'var(--bad)';
+      hintEl.textContent = `⚠️ 입력량 ${v}mL(${mg}mg)가 체중 기준 1회 최대량(${doseObj.maxMl}mL)을 초과합니다.`;
+    } else {
+      hintEl.style.color = 'var(--text-2)';
+      hintEl.textContent = `입력 용량 ${v}mL (${mg}mg) · 허용 범위 내`;
+    }
+  };
+
+  mlInp.oninput = updateHint;
+  modalRoot.querySelectorAll('[data-fill-ml]').forEach((b) => {
+    b.onclick = () => {
+      mlInp.value = b.dataset.fillMl;
+      updateHint();
+    };
+  });
+  setTimeout(() => mlInp.focus(), 60);
+
+  document.getElementById('directMedForm').onsubmit = (e) => {
+    e.preventDefault();
+    const ml = parseFloat(mlInp.value);
+    if (!ml || ml <= 0 || ml > 60) {
+      toast('실제 먹인 복용량(mL)을 입력해 주세요.');
+      mlInp.focus();
+      return;
+    }
     const parentObj = (state.data.settings.parents || []).find((p) => p.id === state.ui.parent);
+    const prod = document.getElementById('qmProd').value.trim() || defaultProd;
     upsertRecord('medLogs', {
       id: uid('md'),
       childId: child.id,
-      at: atVal || localDateTimeValue(),
+      at: document.getElementById('qmAt').value || localDateTimeValue(),
       drugKey: doseObj.key,
       group: doseObj.group,
-      productName: prod || defaultProd,
+      productName: prod,
       concMgPerMl: doseObj.concMgPerMl,
-      doseMl: ml,
+      doseMl: Number(ml.toFixed(1)),
       doseMg: Math.round(ml * doseObj.concMgPerMl),
       weightKgUsed: currentWeight,
       by: parentObj?.name || '',
-      memo: memo || '',
+      memo: document.getElementById('qmMemo').value.trim(),
     });
     closeModal();
-    toast(`${prod || defaultProd} ${ml}mL 복용 기록됨`);
-  };
-
-  document.getElementById('instantMedBtn').onclick = () => recordMed(doseObj.recMl, localDateTimeValue(), defaultProd, '');
-  document.getElementById('customMedSaveBtn').onclick = () => {
-    const ml = parseFloat(document.getElementById('qmMl').value) || doseObj.recMl;
-    recordMed(
-      ml,
-      document.getElementById('qmAt').value,
-      document.getElementById('qmProd').value.trim(),
-      document.getElementById('qmMemo').value.trim(),
-    );
+    toast(`${prod} ${Number(ml.toFixed(1))}mL 복용 기록됨`);
   };
 }
 
@@ -1457,21 +1512,92 @@ function openFeverLogDetailSheet(kind, id) {
   const list = kind === 'fever' ? state.data.feverLogs : state.data.medLogs;
   const row = (list || []).find((x) => !x.deleted && x.id === id);
   if (!row) return;
+  const parents = state.data.settings.parents || [{ id: 'dad', name: '아빠' }, { id: 'mom', name: '엄마' }];
+  const parentNames = [...new Set([...parents.map((p) => p.name), row.by].filter(Boolean))];
 
   if (kind === 'fever') {
+    const syms = new Set(row.symptoms || []);
     const cl = classifyTemp(row.tempC);
     showSheet(
-      `🌡️ 체온 ${Number(row.tempC).toFixed(1)}°C (${cl.label})`,
-      `${esc((row.at || '').replace('T', ' ').slice(0, 16))} · ${esc(row.site || '고막')}`,
+      `🌡️ 체온 기록 수정`,
+      `<span id="efTempBadge" class="badge" style="background:${cl.color}22;color:${cl.color}">${cl.label}</span>`,
       `
-        <div style="font-size:13px;line-height:1.6;margin-bottom:14px;">
-          ${row.by ? `<div>• 기록자: <b>${esc(row.by)}</b></div>` : ''}
-          ${row.symptoms?.length ? `<div>• 동반 증상: <b>${esc(row.symptoms.join(', '))}</b></div>` : ''}
-          ${row.memo ? `<div>• 메모: ${esc(row.memo)}</div>` : ''}
+        <div class="temp-dial-row">
+          <button type="button" class="dial-btn" data-ef-step="-0.5">-0.5</button>
+          <button type="button" class="dial-btn" data-ef-step="-0.1">−</button>
+          <input type="number" step="0.1" min="34" max="42.5" id="efTempVal" class="dial-input" value="${Number(row.tempC).toFixed(1)}">
+          <button type="button" class="dial-btn" data-ef-step="0.1">+</button>
+          <button type="button" class="dial-btn" data-ef-step="0.5">+0.5</button>
         </div>
-        <button type="button" class="btn btn-rose" style="width:100%;" id="delLogConfirmBtn">이 체온 기록 삭제</button>
+        <div class="row-2">
+          <label class="field">측정 시각
+            <input type="datetime-local" id="efAt" value="${esc((row.at || '').slice(0, 16))}">
+          </label>
+          <label class="field">부위
+            <select id="efSite">
+              ${['고막', '이마', '겨드랑이'].map((st) => `<option value="${st}" ${(row.site || '고막') === st ? 'selected' : ''}>${st}</option>`).join('')}
+            </select>
+          </label>
+        </div>
+        <div class="chip-bar" style="margin-bottom:9px;">
+          ${SYMPTOM_OPTIONS.map((s) => `<button type="button" class="chip-btn ${syms.has(s) ? 'is-active' : ''}" data-ef-sym="${esc(s)}">${esc(s)}</button>`).join('')}
+        </div>
+        <div class="row-2">
+          <label class="field">기록자
+            <select id="efBy">
+              ${parentNames.map((nm) => `<option value="${esc(nm)}" ${row.by === nm ? 'selected' : ''}>${esc(nm)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="field">메모
+            <input type="text" id="efMemo" value="${esc(row.memo || '')}" placeholder="선택">
+          </label>
+        </div>
+        <div class="btn-row" style="margin-top:8px;">
+          <button type="button" class="btn btn-rose" id="delLogConfirmBtn">삭제</button>
+          <button type="button" class="btn btn-primary" style="flex:1;" id="efSaveBtn">✓ 수정 저장</button>
+        </div>
       `,
     );
+
+    const inp = document.getElementById('efTempVal');
+    const badge = document.getElementById('efTempBadge');
+    const sync = () => {
+      const c = classifyTemp(inp.value);
+      badge.textContent = c.label;
+      badge.style.background = `${c.color}22`;
+      badge.style.color = c.color;
+    };
+    inp.oninput = sync;
+    modalRoot.querySelectorAll('[data-ef-step]').forEach((b) => {
+      b.onclick = () => {
+        const cur = parseFloat(inp.value) || 38.0;
+        inp.value = Math.min(42.5, Math.max(34.0, cur + parseFloat(b.dataset.efStep))).toFixed(1);
+        sync();
+      };
+    });
+    modalRoot.querySelectorAll('[data-ef-sym]').forEach((b) => {
+      b.onclick = () => {
+        const s = b.dataset.efSym;
+        if (syms.has(s)) syms.delete(s); else syms.add(s);
+        b.classList.toggle('is-active', syms.has(s));
+      };
+    });
+
+    document.getElementById('efSaveBtn').onclick = () => {
+      const tVal = parseFloat(inp.value);
+      if (!tVal || tVal < 34 || tVal > 43) { toast('34~43°C 범위로 입력해 주세요.'); return; }
+      upsertRecord('feverLogs', {
+        ...row,
+        at: document.getElementById('efAt').value || row.at,
+        tempC: Number(tVal.toFixed(1)),
+        site: document.getElementById('efSite').value,
+        symptoms: [...syms],
+        by: document.getElementById('efBy').value,
+        memo: document.getElementById('efMemo').value.trim(),
+      });
+      closeModal();
+      toast('체온 기록을 수정했습니다.');
+    };
     document.getElementById('delLogConfirmBtn').onclick = () => {
       softDeleteRecord('feverLogs', id);
       closeModal();
@@ -1480,18 +1606,84 @@ function openFeverLogDetailSheet(kind, id) {
     return;
   }
 
+  let selectedKey = row.drugKey || 'apap';
+  const child = state.data.children.find((c) => c.id === row.childId) || activeSingleChild();
+  const wUsed = row.weightKgUsed || latestWeightKg(row.childId) || 10;
+
   showSheet(
-    `💊 ${esc(row.productName)} ${row.doseMl}mL (${row.doseMg}mg)`,
-    `${esc((row.at || '').replace('T', ' ').slice(0, 16))}`,
+    `💊 투약 기록 수정`,
+    `기준 체중 ${wUsed}kg · 시각이나 용량을 바꾸면 복용 간격 타이머도 자동 갱신됩니다.`,
     `
-      <div style="font-size:13px;line-height:1.6;margin-bottom:14px;">
-        <div>• 농도: ${row.concMgPerMl} mg/mL (기준 체중 ${row.weightKgUsed || '-'}kg)</div>
-        ${row.by ? `<div>• 기록자: <b>${esc(row.by)}</b></div>` : ''}
-        ${row.memo ? `<div>• 메모: ${esc(row.memo)}</div>` : ''}
+      <div class="seg-3" style="margin-bottom:10px;" id="emDrugSeg">
+        <button type="button" class="seg-btn ${selectedKey === 'apap' ? 'is-active' : ''}" data-em-drug="apap">🔴 챔프·타이레놀</button>
+        <button type="button" class="seg-btn ${selectedKey === 'ibu' ? 'is-active' : ''}" data-em-drug="ibu">🔵 부루펜·파랑</button>
+        <button type="button" class="seg-btn ${selectedKey === 'dex' ? 'is-active' : ''}" data-em-drug="dex">🟣 맥시부펜</button>
       </div>
-      <button type="button" class="btn btn-rose" style="width:100%;" id="delLogConfirmBtn">이 투약 기록 삭제</button>
+      <div class="row-2">
+        <label class="field">복용량 (mL)
+          <input type="number" step="0.1" min="0.1" max="50" inputmode="decimal" id="emMl"
+            value="${esc(row.doseMl)}" style="font-size:18px !important;font-weight:800;">
+        </label>
+        <label class="field">복용 시각
+          <input type="datetime-local" id="emAt" value="${esc((row.at || '').slice(0, 16))}">
+        </label>
+      </div>
+      <div class="row-2">
+        <label class="field">제품명
+          <input type="text" id="emProd" value="${esc(row.productName || '')}">
+        </label>
+        <label class="field">기록자
+          <select id="emBy">
+            ${parentNames.map((nm) => `<option value="${esc(nm)}" ${row.by === nm ? 'selected' : ''}>${esc(nm)}</option>`).join('')}
+          </select>
+        </label>
+      </div>
+      <label class="field">메모 (선택)
+        <input type="text" id="emMemo" value="${esc(row.memo || '')}" placeholder="특이사항 메모">
+      </label>
+      <div class="btn-row" style="margin-top:8px;">
+        <button type="button" class="btn btn-rose" id="delLogConfirmBtn">삭제</button>
+        <button type="button" class="btn btn-primary" style="flex:1;" id="emSaveBtn">✓ 수정 저장</button>
+      </div>
     `,
   );
+
+  modalRoot.querySelectorAll('[data-em-drug]').forEach((b) => {
+    b.onclick = () => {
+      const prevSpec = ANTIPYRETICS.find((a) => a.key === selectedKey);
+      selectedKey = b.dataset.emDrug;
+      const nextSpec = ANTIPYRETICS.find((a) => a.key === selectedKey) || ANTIPYRETICS[0];
+      modalRoot.querySelectorAll('[data-em-drug]').forEach((x) => x.classList.toggle('is-active', x.dataset.emDrug === selectedKey));
+      const prodInp = document.getElementById('emProd');
+      if (!prodInp.value || prodInp.value === prevSpec?.shortName.split(' ')[0]) {
+        prodInp.value = nextSpec.shortName.split(' ')[0];
+      }
+    };
+  });
+
+  document.getElementById('emSaveBtn').onclick = () => {
+    const ml = parseFloat(document.getElementById('emMl').value);
+    if (!ml || ml <= 0 || ml > 60) { toast('올바른 복용량(mL)을 입력해 주세요.'); return; }
+    const spec = ANTIPYRETICS.find((a) => a.key === selectedKey) || ANTIPYRETICS[0];
+    const prod = document.getElementById('emProd').value.trim() || spec.shortName.split(' ')[0];
+    upsertRecord('medLogs', {
+      ...row,
+      childId: child?.id || row.childId,
+      at: document.getElementById('emAt').value || row.at,
+      drugKey: spec.key,
+      group: spec.group,
+      productName: prod,
+      concMgPerMl: spec.concMgPerMl,
+      doseMl: Number(ml.toFixed(1)),
+      doseMg: Math.round(ml * spec.concMgPerMl),
+      weightKgUsed: wUsed,
+      by: document.getElementById('emBy').value,
+      memo: document.getElementById('emMemo').value.trim(),
+    });
+    closeModal();
+    toast('투약 기록을 수정했습니다.');
+  };
+
   document.getElementById('delLogConfirmBtn').onclick = () => {
     softDeleteRecord('medLogs', id);
     closeModal();
@@ -1529,7 +1721,10 @@ function renderGrowth() {
             <button type="button" class="chip-btn ${metric === k ? 'is-active' : ''}" data-gr-metric="${k}">${esc(m.short)}</button>
           `).join('')}
         </div>
-        <button type="button" class="btn btn-sm btn-primary" id="openAddGrowthBtn">+ 기록 추가</button>
+        <div class="btn-row">
+          <button type="button" class="btn btn-sm" id="growthPdfExportBtn">📄 PDF</button>
+          <button type="button" class="btn btn-sm btn-primary" id="openAddGrowthBtn">+ 기록 추가</button>
+        </div>
       </div>
 
       ${last ? `
@@ -1576,6 +1771,7 @@ function renderGrowth() {
   });
 
   document.getElementById('openAddGrowthBtn').onclick = () => openAddGrowthSheet(child, todayIso);
+  document.getElementById('growthPdfExportBtn').onclick = () => openPdfExportSheet({ defaultScope: 'growth_sched', defaultChildId: child.id });
 
   appEl.querySelectorAll('[data-gr-row]').forEach((btn) => {
     btn.onclick = () => {
@@ -1671,17 +1867,51 @@ function openAddGrowthSheet(child, todayIso) {
 function openGrowthRowDetailSheet(child, r) {
   showSheet(
     `📊 ${esc(child.shortName)} · ${esc(r.date)} (${r.months}개월)`,
-    esc(r.source || '계측 기록'),
+    `${r.pct?.height ? `키 ${r.pct.height}p` : ''}${r.pct?.height && r.pct?.weight ? ' · ' : ''}${r.pct?.weight ? `체중 ${r.pct.weight}p` : ''}${r.heightVelocity ? ` · 성장속도 +${r.heightVelocity}cm/yr` : ''}`,
     `
-      <div style="font-size:13px;line-height:1.7;margin-bottom:14px;">
-        ${r.heightCm ? `<div>• 신장: <b>${r.heightCm} cm</b> (${r.pct.height ?? '-'}백분위)${r.heightVelocity ? ` · 성장속도 +${r.heightVelocity} cm/yr` : ''}</div>` : ''}
-        ${r.weightKg ? `<div>• 체중: <b>${r.weightKg} kg</b> (${r.pct.weight ?? '-'}백분위)</div>` : ''}
-        ${r.headCm ? `<div>• 머리둘레: <b>${r.headCm} cm</b> (${r.pct.head ?? '-'}백분위)</div>` : ''}
-        ${r.bmiCalcVal ? `<div>• BMI: <b>${r.bmiCalcVal} kg/m²</b> (${r.pct.bmi ?? '-'}백분위)</div>` : ''}
+      <div class="row-2">
+        <label class="field">측정일
+          <input type="date" id="egDate" value="${esc(r.date)}">
+        </label>
+        <label class="field">측정처
+          <input type="text" id="egSource" value="${esc(r.source || '')}">
+        </label>
       </div>
-      <button type="button" class="btn btn-rose" style="width:100%;" id="delGrBtn">이 기록 삭제</button>
+      <div class="row-3">
+        <label class="field">키 (cm)
+          <input type="number" step="0.1" id="egH" value="${r.heightCm ?? ''}">
+        </label>
+        <label class="field">몸무게 (kg)
+          <input type="number" step="0.1" id="egW" value="${r.weightKg ?? ''}">
+        </label>
+        <label class="field">머리둘레 (cm)
+          <input type="number" step="0.1" id="egHC" value="${r.headCm ?? ''}">
+        </label>
+      </div>
+      <div class="btn-row" style="margin-top:8px;">
+        <button type="button" class="btn btn-rose" id="delGrBtn">삭제</button>
+        <button type="button" class="btn btn-primary" style="flex:1;" id="saveEditGrBtn">✓ 수정 저장</button>
+      </div>
     `,
   );
+  document.getElementById('saveEditGrBtn').onclick = () => {
+    const dt = document.getElementById('egDate').value;
+    const h = parseFloat(document.getElementById('egH').value);
+    const w = parseFloat(document.getElementById('egW').value);
+    const hc = parseFloat(document.getElementById('egHC').value);
+    if (!dt || (!h && !w && !hc)) { toast('키 또는 몸무게를 입력해 주세요.'); return; }
+    upsertRecord('growth', {
+      ...r,
+      date: dt,
+      heightCm: h > 0 ? h : null,
+      weightKg: w > 0 ? w : null,
+      headCm: hc > 0 ? hc : null,
+      source: document.getElementById('egSource').value.trim(),
+    });
+    delete weightOverrideDraft[child.id];
+    closeModal();
+    toast('성장 기록을 수정했습니다.');
+  };
   document.getElementById('delGrBtn').onclick = () => {
     softDeleteRecord('growth', r.id);
     closeModal();
@@ -1996,6 +2226,14 @@ function renderSettings() {
     </section>
 
     <section class="card">
+      <div class="card-head" style="margin-bottom:6px;">
+        <h2>📄 그래프 · 전체 내역 PDF 출력</h2>
+        <button type="button" class="btn btn-sm btn-primary" id="settingsPdfExportBtn">📄 PDF 뽑기</button>
+      </div>
+      <div class="muted">체온·해열제 추이 그래프, 표준 성장곡선, 검진·예방접종 내역을 진료 제출이나 보관용 PDF로 한 번에 생성합니다.</div>
+    </section>
+
+    <section class="card">
       <h2 style="margin-bottom:8px;">📝 부부 공유 메모장</h2>
       <form id="memoForm" style="display:flex;gap:7px;margin-bottom:10px;">
         <input type="text" id="memoInput" placeholder="진료 코멘트·복약 메모 입력..." style="margin:0;">
@@ -2215,4 +2453,111 @@ function renderSettings() {
       } catch (e) { toast(e.message); }
     };
   }
+  const stPdfBtn = document.getElementById('settingsPdfExportBtn');
+  if (stPdfBtn) {
+    stPdfBtn.onclick = () => openPdfExportSheet({ defaultScope: 'all', defaultChildId: state.ui.child });
+  }
+}
+
+/* ==========================================================================
+   공통 PDF 리포트 내보내기 옵션 시트
+   ========================================================================== */
+function openPdfExportSheet({ defaultScope = 'fever', defaultChildId = null } = {}) {
+  const kids = state.data?.children || [];
+  let selChild = defaultChildId || activeSingleChild()?.id || 'all';
+  let selScope = defaultScope; // 'fever' | 'growth_sched' | 'all'
+  let selDays = defaultScope === 'fever' ? 7 : 0;
+
+  showSheet(
+    '📄 건강기록 · 그래프 PDF 내보내기',
+    '아이폰에서는 카톡 공유·파일 저장 창이 열리고, 맥에서는 PDF가 바로 다운로드됩니다.',
+    `
+      <label class="field">출력할 자녀
+        <div class="chip-bar" id="pdfChildBar" style="margin-top:5px;">
+          ${kids.map((c) => `
+            <button type="button" class="chip-btn ${selChild === c.id ? 'is-active' : ''}" data-pdf-child="${esc(c.id)}">${esc(c.name)}</button>
+          `).join('')}
+          ${kids.length > 1 ? `<button type="button" class="chip-btn ${selChild === 'all' ? 'is-active' : ''}" data-pdf-child="all">두 아이 함께</button>` : ''}
+        </div>
+      </label>
+
+      <label class="field">포함할 내용 및 그래프
+        <div style="display:flex;flex-direction:column;gap:6px;margin-top:5px;" id="pdfScopeBar">
+          <button type="button" class="flog-row ${selScope === 'fever' ? 'st-open' : ''}" style="border-color:${selScope === 'fever' ? 'var(--brand)' : 'var(--border)'};" data-pdf-scope="fever">
+            <span class="flog-left"><span style="font-size:16px;">🌡️</span><span class="flog-title">발열 · 해열제 리포트 (체온·투약 그래프 + 내역)</span></span>
+          </button>
+          <button type="button" class="flog-row" style="border-color:${selScope === 'all' ? 'var(--brand)' : 'var(--border)'};" data-pdf-scope="all">
+            <span class="flog-left"><span style="font-size:16px;">📚</span><span class="flog-title">전체 통합 건강수첩 (발열 + 성장곡선 + 검진 + 접종)</span></span>
+          </button>
+          <button type="button" class="flog-row" style="border-color:${selScope === 'growth_sched' ? 'var(--brand)' : 'var(--border)'};" data-pdf-scope="growth_sched">
+            <span class="flog-left"><span style="font-size:16px;">📈</span><span class="flog-title">성장 · 검진 · 접종 요약 (성장곡선 2종 + 전체 표)</span></span>
+          </button>
+        </div>
+      </label>
+
+      <div id="pdfPeriodWrap" style="margin-bottom:12px;${selScope === 'growth_sched' ? 'display:none;' : ''}">
+        <label class="field" style="margin:0;">발열 · 투약 조회 기간
+          <div class="chip-bar" id="pdfDaysBar" style="margin-top:5px;">
+            ${[
+              { d: 3, lbl: '최근 3일' },
+              { d: 7, lbl: '최근 7일' },
+              { d: 30, lbl: '최근 30일' },
+              { d: 0, lbl: '전체 기록' },
+            ].map((p) => `
+              <button type="button" class="chip-btn ${selDays === p.d ? 'is-active' : ''}" data-pdf-days="${p.d}">${p.lbl}</button>
+            `).join('')}
+          </div>
+        </label>
+      </div>
+
+      <button type="button" class="btn btn-primary" style="width:100%;padding:13px;font-size:14.5px;" id="runPdfExportBtn">
+        📄 PDF 파일 생성하기
+      </button>
+    `,
+  );
+
+  modalRoot.querySelectorAll('[data-pdf-child]').forEach((b) => {
+    b.onclick = () => {
+      selChild = b.dataset.pdfChild;
+      modalRoot.querySelectorAll('[data-pdf-child]').forEach((x) => x.classList.toggle('is-active', x.dataset.pdfChild === selChild));
+    };
+  });
+
+  modalRoot.querySelectorAll('[data-pdf-scope]').forEach((b) => {
+    b.onclick = () => {
+      selScope = b.dataset.pdfScope;
+      modalRoot.querySelectorAll('[data-pdf-scope]').forEach((x) => {
+        x.style.borderColor = x.dataset.pdfScope === selScope ? 'var(--brand)' : 'var(--border)';
+      });
+      const pw = document.getElementById('pdfPeriodWrap');
+      if (pw) pw.style.display = selScope === 'growth_sched' ? 'none' : '';
+    };
+  });
+
+  modalRoot.querySelectorAll('[data-pdf-days]').forEach((b) => {
+    b.onclick = () => {
+      selDays = Number(b.dataset.pdfDays);
+      modalRoot.querySelectorAll('[data-pdf-days]').forEach((x) => x.classList.toggle('is-active', Number(x.dataset.pdfDays) === selDays));
+    };
+  });
+
+  document.getElementById('runPdfExportBtn').onclick = async () => {
+    const btn = document.getElementById('runPdfExportBtn');
+    btn.disabled = true;
+    btn.textContent = '고해상도 그래프·PDF 생성 중…';
+    try {
+      const how = await exportHealthReportPdf({
+        scope: selScope,
+        childId: selChild,
+        periodDays: selDays,
+      });
+      closeModal();
+      if (how === 'downloaded') toast('PDF 파일을 다운로드했습니다.');
+      else if (how === 'shared') toast('PDF 공유 창을 열었습니다.');
+    } catch (e) {
+      toast(`PDF 생성 실패: ${e.message}`);
+      btn.disabled = false;
+      btn.textContent = '📄 PDF 파일 생성하기';
+    }
+  };
 }
