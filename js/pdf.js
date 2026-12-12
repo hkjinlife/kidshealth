@@ -653,7 +653,7 @@ function appendFeverReportForChild(doc, child, periodDays, todayIso) {
         type: { text: `체온 (${cl.label})`, color: cl.color, bold: true },
         val: { text: `${Number(r.tempC).toFixed(1)} °C`, bold: true },
         detail: r.site || '고막',
-        note: [r.by ? `[${r.by}]` : '', ...(r.symptoms || []), r.memo].filter(Boolean).join(' · '),
+        note: [...(r.symptoms || []), r.memo].filter(Boolean).join(' · '),
       };
     }
     const isNose = r.drugKey === 'nose_s' || r.group === 'RHINITIS';
@@ -663,7 +663,7 @@ function appendFeverReportForChild(doc, child, periodDays, todayIso) {
       type: { text: isNose ? '코감기약 투약' : '해열제 투약', color: col, bold: true },
       val: { text: isNose ? `${r.doseMl} mL` : `${r.doseMl} mL (${r.doseMg}mg)`, bold: true },
       detail: isNose ? `${r.productName || '콜대원 노즈에스'}` : `${r.productName || ''} (${r.concMgPerMl}mg/mL)`,
-      note: [r.by ? `[${r.by}]` : '', r.memo].filter(Boolean).join(' · '),
+      note: r.memo || '',
     };
   });
 
@@ -673,7 +673,7 @@ function appendFeverReportForChild(doc, child, periodDays, todayIso) {
       { key: 'type', label: '구분', w: 78 },
       { key: 'val', label: '체온 / 복용량', w: 96 },
       { key: 'detail', label: '부위 / 제품명', w: 115 },
-      { key: 'note', label: '기록자 · 증상 · 메모', w: CONTENT_W - 381 },
+      { key: 'note', label: '동반 증상 · 메모', w: CONTENT_W - 381 },
     ],
     tableRows,
     `${periodLabel} 내 기록된 체온·투약 내역이 없습니다.`,

@@ -384,8 +384,8 @@ function renderHome() {
           <span>
             🌡️ <b>${esc(c.shortName)}</b>
             ${recentTemp ? ` ${fSum.latest.tempC.toFixed(1)}°C (${esc(fSum.latestElapsed)})` : ''}
-            ${mSum.last && mSum.crossRemainLabel ? ` · 교차 ${esc(mSum.crossRemainLabel)}` : ''}
-            ${mSum.nose?.hasRecent ? ` · 노즈에스 ${esc(mSum.nose.sameRemainLabel)}` : ''}
+            ${mSum.last && mSum.crossRemainLabel ? ` · ${esc(mSum.last.productName)} ${esc(mSum.elapsedLabel)} (교차 ${esc(mSum.crossRemainLabel)})` : ''}
+            ${mSum.nose?.hasRecent ? ` · 노즈에스 ${esc(mSum.nose.elapsedLabel)}` : ''}
           </span>
           <span class="badge badge-rose">열기 ›</span>
         </button>
@@ -1049,7 +1049,6 @@ function renderFever() {
   const fSum = analyzeFeverSummary(child.id, state.data.feverLogs);
   const mSum = analyzeMedicationStatus(child.id, state.data.medLogs, currentWeight);
   const doses = ANTIPYRETICS.map((sp) => calcDrugDose(sp, currentWeight, child.birthDate, todayIso));
-  const parents = state.data.settings.parents || [{ id: 'dad', name: '아빠' }, { id: 'mom', name: '엄마' }];
 
   const timeline = [
     ...(state.data.feverLogs || []).filter((x) => !x.deleted && x.childId === child.id).map((x) => ({ kind: 'fever', ...x })),
@@ -1096,9 +1095,23 @@ function renderFever() {
         </div>
       </div>
 
+      ${(mSum.activeAntipyretics || []).map((ap) => {
+        const dot = ap.drugKey === 'apap' ? '🔴' : (ap.drugKey === 'ibu' ? '🔵' : '🟣');
+        const bg = ap.drugKey === 'apap' ? 'var(--rose-soft)' : (ap.drugKey === 'ibu' ? 'var(--brand-soft)' : 'var(--purple-soft)');
+        const col = ap.drugKey === 'apap' ? 'var(--rose)' : (ap.drugKey === 'ibu' ? 'var(--brand)' : 'var(--purple)');
+        return `
+          <div style="margin-top:7px;padding:7px 11px;border-radius:12px;background:${bg};display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;">
+            <span>${dot} <b>${esc(ap.productName)} ${ap.doseMl}mL</b> · <b style="color:${col};">${esc(ap.elapsedLabel)}</b> <span class="muted">(${esc(ap.atHm)} 복용)</span></span>
+            <span style="font-weight:800;color:${ap.sameReady ? 'var(--good)' : col};">
+              ${ap.sameReady ? '동일약 재복용 가능' : `동일약 ${esc(ap.sameRemainLabel)} (${esc(ap.sameTimeLabel)}~)`}
+            </span>
+          </div>
+        `;
+      }).join('')}
+
       ${mSum.nose?.hasRecent ? `
-        <div style="margin-top:8px;padding:7px 11px;border-radius:12px;background:var(--good-soft);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;">
-          <span>🟢 <b>콜대원 노즈에스 ${mSum.nose.last.doseMl}mL</b> (${esc(mSum.nose.elapsedLabel)})</span>
+        <div style="margin-top:7px;padding:7px 11px;border-radius:12px;background:var(--good-soft);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;">
+          <span>🟢 <b>${esc(mSum.nose.last.productName || '콜대원 노즈에스')} ${mSum.nose.last.doseMl}mL</b> · <b style="color:var(--good);">${esc(mSum.nose.elapsedLabel)}</b> <span class="muted">(${esc(mSum.nose.atHm)} 복용)</span></span>
           <span style="font-weight:800;color:${mSum.nose.count24 >= 4 ? 'var(--bad)' : 'var(--good)'};">
             ${mSum.nose.sameReady ? '다음 복용 가능' : `다음 ${esc(mSum.nose.sameRemainLabel)} (${esc(mSum.nose.sameTimeLabel)}~)`} · 24h ${mSum.nose.count24}/4회
           </span>
@@ -1123,7 +1136,7 @@ function renderFever() {
               const hhmm = (row.at || '').replace('T', ' ').slice(5, 16);
               if (row.kind === 'fever') {
                 const cl = classifyTemp(row.tempC);
-                const sub = [row.site || '고막', ...(row.symptoms || []), row.by].filter(Boolean).join(' · ');
+                const sub = [row.site || '고막', ...(row.symptoms || []), row.memo].filter(Boolean).join(' · ');
                 return `
                   <button type="button" class="flog-row" data-flog-kind="fever" data-flog-id="${esc(row.id)}">
                     <span class="flog-left">
@@ -1141,7 +1154,7 @@ function renderFever() {
                 : row.drugKey === 'ibu'
                   ? 'var(--brand-soft)'
                   : (row.drugKey === 'nose_s' ? 'var(--good-soft)' : 'var(--purple-soft)');
-              const sub = [row.by, row.memo].filter(Boolean).join(' · ') || (row.drugKey === 'nose_s' ? '코감기 시럽' : `${row.doseMg}mg`);
+              const sub = row.memo || (row.drugKey === 'nose_s' ? '코감기 시럽' : `${row.doseMg}mg`);
               return `
                 <button type="button" class="flog-row" data-flog-kind="med" data-flog-id="${esc(row.id)}">
                   <span class="flog-left">
@@ -1171,12 +1184,7 @@ function renderFever() {
   parts.push(`
     <section class="card">
       <div class="card-head" style="margin-bottom:9px;">
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-          <span style="font-size:13px;font-weight:800;">➕ 빠른 기록 (${currentWeight}kg)</span>
-          ${parents.map((p) => `
-            <button type="button" class="badge ${state.ui.parent === p.id ? 'badge-info' : 'badge-muted'}" style="border:0;cursor:pointer;padding:4px 9px;" data-parent="${esc(p.id)}">${esc(p.name)}</button>
-          `).join('')}
-        </div>
+        <span style="font-size:13px;font-weight:800;">➕ 빠른 기록 (${currentWeight}kg)</span>
         <button type="button" class="btn btn-sm btn-quiet" style="color:var(--brand);padding:2px 6px;" id="openDoseGuideBtn">ⓘ 용량·24h 한도</button>
       </div>
 
@@ -1219,10 +1227,6 @@ function renderFever() {
   }
 
   appEl.innerHTML = parts.join('');
-
-  appEl.querySelectorAll('[data-parent]').forEach((btn) => {
-    btn.onclick = () => { state.ui.parent = btn.dataset.parent; saveUI(); renderFever(); };
-  });
 
   const moreBtn = document.getElementById('toggleAllFeverLogsBtn');
   if (moreBtn) {
@@ -1347,7 +1351,6 @@ function openTempInputSheet(child) {
   document.getElementById('sheetTempSaveBtn').onclick = () => {
     const tVal = parseFloat(inp.value);
     if (!tVal || tVal < 34 || tVal > 43) { toast('34~43°C 범위로 입력해 주세요.'); return; }
-    const parentObj = (state.data.settings.parents || []).find((p) => p.id === state.ui.parent);
     upsertRecord('feverLogs', {
       id: uid('fv'),
       childId: child.id,
@@ -1356,7 +1359,7 @@ function openTempInputSheet(child) {
       site: document.getElementById('sheetTempSite').value,
       symptoms: [...syms],
       memo: document.getElementById('sheetTempMemo').value.trim(),
-      by: parentObj?.name || '',
+      by: '',
     });
     closeModal();
     toast(`${child.shortName} ${tVal.toFixed(1)}°C 기록됨`);
@@ -1488,7 +1491,6 @@ function openQuickMedSheet(child, doseObj, currentWeight) {
       mlInp.focus();
       return;
     }
-    const parentObj = (state.data.settings.parents || []).find((p) => p.id === state.ui.parent);
     const prod = document.getElementById('qmProd').value.trim() || defaultProd;
     upsertRecord('medLogs', {
       id: uid('md'),
@@ -1501,7 +1503,7 @@ function openQuickMedSheet(child, doseObj, currentWeight) {
       doseMl: Number(ml.toFixed(1)),
       doseMg: Math.round(ml * doseObj.concMgPerMl),
       weightKgUsed: currentWeight,
-      by: parentObj?.name || '',
+      by: '',
       memo: document.getElementById('qmMemo').value.trim(),
     });
     closeModal();
@@ -1580,8 +1582,6 @@ function openFeverLogDetailSheet(kind, id) {
   const list = kind === 'fever' ? state.data.feverLogs : state.data.medLogs;
   const row = (list || []).find((x) => !x.deleted && x.id === id);
   if (!row) return;
-  const parents = state.data.settings.parents || [{ id: 'dad', name: '아빠' }, { id: 'mom', name: '엄마' }];
-  const parentNames = [...new Set([...parents.map((p) => p.name), row.by].filter(Boolean))];
 
   if (kind === 'fever') {
     const syms = new Set(row.symptoms || []);
@@ -1610,16 +1610,9 @@ function openFeverLogDetailSheet(kind, id) {
         <div class="chip-bar" style="margin-bottom:9px;">
           ${SYMPTOM_OPTIONS.map((s) => `<button type="button" class="chip-btn ${syms.has(s) ? 'is-active' : ''}" data-ef-sym="${esc(s)}">${esc(s)}</button>`).join('')}
         </div>
-        <div class="row-2">
-          <label class="field">기록자
-            <select id="efBy">
-              ${parentNames.map((nm) => `<option value="${esc(nm)}" ${row.by === nm ? 'selected' : ''}>${esc(nm)}</option>`).join('')}
-            </select>
-          </label>
-          <label class="field">메모
-            <input type="text" id="efMemo" value="${esc(row.memo || '')}" placeholder="선택">
-          </label>
-        </div>
+        <label class="field">메모 (선택)
+          <input type="text" id="efMemo" value="${esc(row.memo || '')}" placeholder="오한, 해열패치 등">
+        </label>
         <div class="btn-row" style="margin-top:8px;">
           <button type="button" class="btn btn-rose" id="delLogConfirmBtn">삭제</button>
           <button type="button" class="btn btn-primary" style="flex:1;" id="efSaveBtn">✓ 수정 저장</button>
@@ -1660,7 +1653,7 @@ function openFeverLogDetailSheet(kind, id) {
         tempC: Number(tVal.toFixed(1)),
         site: document.getElementById('efSite').value,
         symptoms: [...syms],
-        by: document.getElementById('efBy').value,
+        by: '',
         memo: document.getElementById('efMemo').value.trim(),
       });
       closeModal();
@@ -1701,15 +1694,10 @@ function openFeverLogDetailSheet(kind, id) {
         <label class="field">제품명
           <input type="text" id="emProd" value="${esc(row.productName || '')}">
         </label>
-        <label class="field">기록자
-          <select id="emBy">
-            ${parentNames.map((nm) => `<option value="${esc(nm)}" ${row.by === nm ? 'selected' : ''}>${esc(nm)}</option>`).join('')}
-          </select>
+        <label class="field">메모 (선택)
+          <input type="text" id="emMemo" value="${esc(row.memo || '')}" placeholder="특이사항 메모">
         </label>
       </div>
-      <label class="field">메모 (선택)
-        <input type="text" id="emMemo" value="${esc(row.memo || '')}" placeholder="특이사항 메모">
-      </label>
       <div class="btn-row" style="margin-top:8px;">
         <button type="button" class="btn btn-rose" id="delLogConfirmBtn">삭제</button>
         <button type="button" class="btn btn-primary" style="flex:1;" id="emSaveBtn">✓ 수정 저장</button>
@@ -1748,7 +1736,7 @@ function openFeverLogDetailSheet(kind, id) {
       doseMl: Number(ml.toFixed(1)),
       doseMg: Math.round(ml * spec.concMgPerMl),
       weightKgUsed: wUsed,
-      by: document.getElementById('emBy').value,
+      by: '',
       memo: document.getElementById('emMemo').value.trim(),
     });
     closeModal();

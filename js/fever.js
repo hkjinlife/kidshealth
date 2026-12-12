@@ -202,6 +202,7 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
       ...nose,
       hasRecent: nElapsed <= 24 * 3600 * 1000,
       last: lastNose,
+      atHm: fmtHM(lastNose.ms),
       elapsedLabel: fmtElapsed(nElapsed),
       sameReady: nowMs >= nNextAt,
       sameTimeLabel: fmtHM(nNextAt),
@@ -209,13 +210,46 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
     };
   }
 
-  // 해열제 교차·동일 타이머는 반드시 해열제(APAP / NSAID) 기록만 기준으로 계산
-  const feverMedLogs = logs.filter((m) => m.group === 'APAP' || m.group === 'NSAID' || (!m.group && m.drugKey !== 'nose_s'));
+  // 해열제 교차·동일 타이머 및 약물별 경과시간은 해열제(APAP / NSAID) 기록 기준으로 계산
+  const isFeverMed = (m) => m.group === 'APAP' || m.group === 'NSAID' || (!m.group && m.drugKey !== 'nose_s');
+  const feverMedLogs = logs.filter(isFeverMed);
+  const fever24 = recent24.filter(isFeverMed);
+
+  // 최근 24시간 내 복용한 해열제 종류별(🔴/🔵/🟣) 경과 시간 및 동일약 재복용 타이머 (최신 복용순)
+  const seenKeys = new Set();
+  const activeAntipyretics = [];
+  fever24.forEach((m) => {
+    const dSpec = ANTIPYRETICS.find((a) => a.key === m.drugKey) || ANTIPYRETICS[0];
+    if (seenKeys.has(dSpec.key)) return;
+    seenKeys.add(dSpec.key);
+    const dElapsed = nowMs - m.ms;
+    const dSameAt = m.ms + dSpec.sameIntervalHours * 3600 * 1000;
+    const count24 = fever24.filter((x) => (x.drugKey || 'apap') === dSpec.key).length;
+    activeAntipyretics.push({
+      drugKey: dSpec.key,
+      group: dSpec.group,
+      productName: m.productName || dSpec.defaultProduct || dSpec.shortName,
+      doseMl: m.doseMl,
+      doseMg: m.doseMg,
+      at: m.at,
+      ms: m.ms,
+      atHm: fmtHM(m.ms),
+      elapsedMs: dElapsed,
+      elapsedLabel: fmtElapsed(dElapsed),
+      sameIntervalHours: dSpec.sameIntervalHours,
+      sameReady: nowMs >= dSameAt,
+      sameTimeLabel: fmtHM(dSameAt),
+      sameRemainLabel: fmtRemain(dSameAt - nowMs),
+      count24,
+    });
+  });
+
   const last = feverMedLogs[0] || null;
   if (!last) {
     return {
       hasRecent: nose.hasRecent,
       last: null,
+      activeAntipyretics: [],
       nose,
       apap24Mg: Math.round(apap24Mg),
       nsaid24Mg: Math.round(nsaid24Mg),
@@ -226,7 +260,16 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
 
   const spec = ANTIPYRETICS.find((a) => a.key === last.drugKey) || ANTIPYRETICS[0];
   const elapsedMs = nowMs - last.ms;
-  const crossAtMs = last.ms + spec.crossIntervalHours * 3600 * 1000;
+
+  // 반대 계열을 이전에 이미 복용한 적이 있다면 그 계열의 최소 재복용 간격(4h/6h)도 함께 충족해야 교차 가능
+  const oppLast = feverMedLogs.find((m) => {
+    const mSpec = ANTIPYRETICS.find((a) => a.key === m.drugKey) || ANTIPYRETICS[0];
+    return mSpec.group !== spec.group;
+  });
+  const oppSpec = oppLast ? (ANTIPYRETICS.find((a) => a.key === oppLast.drugKey) || ANTIPYRETICS[0]) : null;
+  const oppReadyMs = oppLast && oppSpec ? oppLast.ms + oppSpec.sameIntervalHours * 3600 * 1000 : 0;
+
+  const crossAtMs = Math.max(last.ms + spec.crossIntervalHours * 3600 * 1000, oppReadyMs);
   const sameAtMs = last.ms + spec.sameIntervalHours * 3600 * 1000;
 
   const crossGroupName = spec.group === 'APAP'
@@ -240,6 +283,8 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
   return {
     hasRecent: elapsedMs <= 24 * 3600 * 1000 || nose.hasRecent,
     last,
+    lastAtHm: fmtHM(last.ms),
+    activeAntipyretics,
     nose,
     spec,
     elapsedLabel: fmtElapsed(elapsedMs),

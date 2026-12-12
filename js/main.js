@@ -153,10 +153,10 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-// 발열 탭 열람 중일 때 30초마다 카운트다운 갱신 (입력칸·모달 열람 중에는 방해하지 않음)
+// 발열·홈 탭 열람 중일 때 30초마다 경과 시간·카운트다운 갱신 (입력칸·모달 열람 중에는 방해하지 않음)
 setInterval(() => {
   const modalOpen = !!document.getElementById('modalRoot')?.children?.length;
-  if (state.ui.view === 'fever' && !modalOpen && !document.activeElement?.matches('input, select, textarea')) {
+  if ((state.ui.view === 'fever' || state.ui.view === 'home') && !modalOpen && !document.activeElement?.matches('input, select, textarea')) {
     render();
   }
 }, 30000);

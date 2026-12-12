@@ -305,19 +305,16 @@ h3 { font-size: 12.5px; margin: 0; font-weight: 800; color: var(--text-3); lette
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px;
 }
 .quick-med-5 {
-  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 7px;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px;
 }
-.quick-med-5 > .qmed-btn:nth-child(-n+3) { grid-column: span 2; }
-.quick-med-5 > .qmed-btn:nth-child(n+4) { grid-column: span 3; }
-@media (min-width: 580px) {
-  .quick-med-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-  .quick-med-5 > .qmed-btn { grid-column: span 1 !important; }
+@media (min-width: 720px) {
+  .quick-med-5 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
-@media (max-width: 350px) {
-  .quick-med-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 340px) {
+  .quick-med-4, .quick-med-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .qmed-btn {
-  border-radius: 16px; padding: 11px 6px; cursor: pointer; font-family: inherit;
+  border-radius: 16px; padding: 11px 6px; min-height: 58px; cursor: pointer; font-family: inherit;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
   border: 1px solid var(--border); background: var(--subtle); color: var(--text-1);
 }
