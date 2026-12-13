@@ -1210,7 +1210,7 @@ function renderFever() {
         </button>
         <button type="button" class="qmed-btn apap" data-open-med="apap">
           <span class="qmed-top">🔴 ${dApap.ageAllowed ? `${dApap.recMl}mL` : '주의'}</span>
-          <span class="qmed-lbl">챔프·타이레놀</span>
+          <span class="qmed-lbl">아세트아미노펜</span>
         </button>
         <button type="button" class="qmed-btn ibu" data-open-med="ibu">
           <span class="qmed-top">🔵 ${dIbu.ageAllowed ? `${dIbu.recMl}mL` : '6m미만'}</span>
@@ -1465,8 +1465,8 @@ function openQuickMedSheet(child, doseObj, currentWeight, mSum = null) {
     addChip('5mL (1포)', 5);
     if (doseObj.recMl >= 10) addChip('10mL (2포)', 10);
   } else {
-    if (doseObj.minMl <= 5 && doseObj.maxMl >= 4.5) addChip('5mL (1포)', 5);
-    if (doseObj.minMl <= 6 && doseObj.maxMl >= 5.5) addChip('6mL', 6);
+    if (doseObj.minMl <= 5 && doseObj.maxMl >= 4.8) addChip('5mL (1포)', 5);
+    if (doseObj.minMl <= 7.5 && doseObj.maxMl >= 7.5) addChip('7.5mL (1.5포)', 7.5);
     addChip(`권장 ${doseObj.recMl}mL`, doseObj.recMl);
     addChip(`최대 ${doseObj.maxMl}mL`, doseObj.maxMl);
   }
@@ -1498,7 +1498,12 @@ function openQuickMedSheet(child, doseObj, currentWeight, mSum = null) {
         && (Date.now() < mSum.last.ms + (mSum.spec?.crossIntervalHours || 2) * 3600 * 1000);
 
       if (grpCount >= maxDoses || grpPct >= 100) {
-        statusBannerHtml = `<div class="alert-banner danger" style="margin-bottom:10px;">🚨 최근 24시간 ${doseObj.group === 'APAP' ? '아세트아미노펜' : '브루펜 계열(NSAID)'} 최대 한도(${grpCount}/${maxDoses}회 · ${grpPct}%) 도달</div>`;
+        statusBannerHtml = `<div class="alert-banner danger" style="margin-bottom:10px;">🚨 최근 24시간 ${doseObj.group === 'APAP' ? '아세트아미노펜' : '브루펜 계열(NSAID)'} 식약처 일일 최대 한도(${grpCount}/${maxDoses}회 · ${grpPct}%) 도달</div>`;
+      } else if (grpPct >= 80) {
+        const usedMlTxt = doseObj.group === 'APAP'
+          ? `${mSum.apapMl24 || 0}/${doseObj.maxDailyMl}mL`
+          : `${grpPct}% (일일 최대 ${doseObj.maxDailyMl}mL)`;
+        statusBannerHtml = `<div class="alert-banner warn" style="margin-bottom:10px;">⚠️ 최근 24시간 누적 복용량이 식약처 일일 상한의 <b>${usedMlTxt}</b>에 도달해 추가 복용 시 한도를 넘을 수 있습니다.</div>`;
       } else if (crossWait) {
         statusBannerHtml = `<div class="alert-banner danger" style="margin-bottom:10px;">🚨 직전 ${esc(mSum.last.productName)} ${esc(mSum.elapsedLabel)} · 교차 최소 2시간(${esc(mSum.crossTimeLabel)}~) 전</div>`;
       } else if (sameGrp && !sameGrp.sameReady) {
@@ -1576,19 +1581,22 @@ function openQuickMedSheet(child, doseObj, currentWeight, mSum = null) {
     }
     const mg = Math.round(v * doseObj.concMgPerMl);
     const nextApapMl = Number(((mSum?.apapMl24 || 0) + v).toFixed(1));
-    const nextNsaidPct = Math.round((mSum?.nsaidPct || 0) + ((v * doseObj.concMgPerMl) / (doseObj.maxDailyMg || 1000)) * 100);
-    if (v > doseObj.maxMl) {
+    const nextNsaidPct = Math.round((mSum?.nsaidPct || 0) + ((v * doseObj.concMgPerMl) / (doseObj.maxDailyMg || 300)) * 100);
+    if (v < doseObj.minMl) {
+      hintEl.style.color = 'var(--warn)';
+      hintEl.textContent = `⚠️ 입력량 ${v}mL(${mg}mg)가 체중 기준 최소 유효량(${doseObj.minMl}mL, ${doseObj.minMgKg}mg/kg)보다 적습니다.`;
+    } else if (v > doseObj.maxMl) {
       hintEl.style.color = 'var(--bad)';
       hintEl.textContent = `⚠️ 입력량 ${v}mL(${mg}mg)가 체중 기준 1회 최대량(${doseObj.maxMl}mL)을 초과합니다.`;
     } else if (doseObj.group === 'APAP' && nextApapMl > doseObj.maxDailyMl) {
       hintEl.style.color = 'var(--bad)';
-      hintEl.textContent = `⚠️ 이번 복용 시 24시간 누적량(${nextApapMl}mL)이 일일 최대량(${doseObj.maxDailyMl}mL)을 초과합니다.`;
+      hintEl.textContent = `⚠️ 이번 복용 시 24시간 누적량(${nextApapMl}mL)이 식약처 일일 최대량(${doseObj.maxDailyMl}mL)을 초과합니다.`;
     } else if (doseObj.group === 'NSAID' && nextNsaidPct > 100) {
       hintEl.style.color = 'var(--bad)';
-      hintEl.textContent = `⚠️ 이번 복용 시 24시간 브루펜 계열 누적량(${nextNsaidPct}%)이 일일 최대 한도를 초과합니다.`;
+      hintEl.textContent = `⚠️ 이번 복용 시 24시간 브루펜 계열 누적량(${nextNsaidPct}%)이 식약처 일일 상한(${doseObj.maxDailyMl}mL)을 초과합니다.`;
     } else {
       hintEl.style.color = 'var(--text-2)';
-      hintEl.textContent = `입력 용량 ${v}mL (${mg}mg) · 허용 범위 내`;
+      hintEl.textContent = `입력 용량 ${v}mL (${mg}mg, ${(mg / currentWeight).toFixed(1)}mg/kg) · 적정 범위 내`;
     }
   };
 
@@ -1796,7 +1804,7 @@ function openFeverLogDetailSheet(kind, id) {
     `기준 체중 ${wUsed}kg · 시각이나 용량을 바꾸면 복용 간격 타이머도 자동 갱신됩니다.`,
     `
       <div class="seg-4" style="margin-bottom:10px;" id="emDrugSeg">
-        <button type="button" class="seg-btn ${selectedKey === 'apap' ? 'is-active' : ''}" data-em-drug="apap">🔴 챔프·타이레놀</button>
+        <button type="button" class="seg-btn ${selectedKey === 'apap' ? 'is-active' : ''}" data-em-drug="apap">🔴 아세트아미노펜</button>
         <button type="button" class="seg-btn ${selectedKey === 'ibu' ? 'is-active' : ''}" data-em-drug="ibu">🔵 이부프로펜</button>
         <button type="button" class="seg-btn ${selectedKey === 'dex' ? 'is-active' : ''}" data-em-drug="dex">🟣 맥시부펜</button>
         <button type="button" class="seg-btn ${selectedKey === 'nose_s' ? 'is-active' : ''}" data-em-drug="nose_s">🟢 콜대원 노즈</button>

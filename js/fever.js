@@ -41,8 +41,9 @@ export const ANTIPYRETICS = [
     minSameIntervalHours: 4,
     crossIntervalHours: 2,
     maxDailyDoses: 4,
+    sub30kgMaxDailyMg: 500, // 식약처 허가사항: 체중 30kg 미만 소아 1일 최대 500mg(25mL)
     minAgeMonths: 6,
-    note: '기본 6시간 간격 권장 (4시간 경과 시 상황에 따라 가능), 24시간 최대 4회. 맥시부펜과 교차 금지!',
+    note: '기본 6시간 권장 (4시간 경과 시 주의 가능), 24시간 최대 4회·25mL(30kg 미만). 맥시부펜과 교차 금지!',
   },
   {
     key: 'dex',
@@ -64,8 +65,9 @@ export const ANTIPYRETICS = [
     minSameIntervalHours: 4,
     crossIntervalHours: 2,
     maxDailyDoses: 4,
+    sub30kgMaxDailyMg: 300, // 식약처 허가사항: 체중 30kg 이하 소아 1일 최대 300mg(25mL)
     minAgeMonths: 6,
-    note: '기본 6시간 간격 권장 (4시간 경과 시 상황에 따라 가능), 24시간 최대 4회. 부루펜·이부펜과 교차 금지!',
+    note: '기본 6시간 권장 (4시간 경과 시 주의 가능), 24시간 최대 4회·25mL(30kg 이하). 부루펜·이부펜과 교차 금지!',
   },
   {
     key: 'nose_s',
@@ -94,6 +96,15 @@ export function classifyTemp(tempC) {
   if (t >= 38.0) return { level: 'fever', label: '발열', color: '#eb6834' };
   if (t >= 37.5) return { level: 'mild', label: '미열', color: '#d98200' };
   return { level: 'normal', label: '정상', color: '#008300' };
+}
+
+// 식약처 소아 1일 최대 총량 산출 (체중 비례 상한과 식약처 30kg 이하 25mL 절대 상한 중 더 엄격한 기준 적용)
+export function calcEffectiveMaxDailyMg(spec, weightKg) {
+  const w = Number(weightKg) || 10;
+  let cap = Math.min(spec.maxDailyMgAbs, w * spec.maxDailyMgKg);
+  if (spec.key === 'dex' && w <= 30) cap = Math.min(cap, 300); // 맥시부펜: 30kg 이하 1일 최대 300mg(25mL)
+  if (spec.key === 'ibu' && w < 30) cap = Math.min(cap, 500);  // 이부프로펜: 30kg 미만 1일 최대 500mg(25mL)
+  return cap;
 }
 
 export function calcDrugDose(spec, weightKg, childBirthDate, todayIso) {
@@ -134,7 +145,7 @@ export function calcDrugDose(spec, weightKg, childBirthDate, todayIso) {
   const maxMl = (w * spec.maxMgKg) / spec.concMgPerMl;
   // 실제 복용 편의상 0.5mL 또는 0.1mL 단위 반올림 (1회 최대용량 내)
   const recMl = Math.min(maxMl, Math.round(recMlRaw * 10) / 10);
-  const maxDailyMg = Math.min(spec.maxDailyMgAbs, w * spec.maxDailyMgKg);
+  const maxDailyMg = calcEffectiveMaxDailyMg(spec, w);
   const maxDailyMl = maxDailyMg / spec.concMgPerMl;
 
   return {
@@ -210,7 +221,7 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
   const nsaidKeys24 = new Set(nsaid24Logs.map((m) => specOf(m).key));
   const nsaidPct = Math.round(nsaid24Logs.reduce((sum, m) => {
     const sp = specOf(m);
-    const maxMg = Math.min(sp.maxDailyMgAbs, w * sp.maxDailyMgKg);
+    const maxMg = calcEffectiveMaxDailyMg(sp, w);
     return sum + ((Number(m.doseMg) || 0) / maxMg) * 100;
   }, 0));
 
@@ -266,7 +277,7 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
     const drugMl24 = Number(
       fever24.filter((x) => specOf(x).key === dSpec.key).reduce((s, x) => s + (Number(x.doseMl) || 0), 0).toFixed(1),
     );
-    const maxDailyMl = Number((Math.min(dSpec.maxDailyMgAbs, w * dSpec.maxDailyMgKg) / dSpec.concMgPerMl).toFixed(1));
+    const maxDailyMl = Number((calcEffectiveMaxDailyMg(dSpec, w) / dSpec.concMgPerMl).toFixed(1));
     const mixedNsaid24 = dSpec.group === 'NSAID' && nsaidKeys24.size > 1;
     const groupPct24 = dSpec.group === 'APAP' ? apapPct : nsaidPct;
     const limitReached = count24 >= maxDoses || groupPct24 >= 100;
