@@ -1078,13 +1078,15 @@ function renderFever() {
     ? (mSum.crossReady ? '가능' : mSum.crossRemainLabel.replace(' 남음', ''))
     : '-';
   const crossSubTxt = mSum.last
-    ? (mSum.crossCaution
-      ? `⏳ 4시간 경과 (${mSum.crossTimeLabel}~)`
-      : `${mSum.crossTimeLabel}~ ${mSum.last.group === 'APAP' ? '파랑/보라' : '빨강'}`)
+    ? (mSum.crossQuotaLocked
+      ? `🔒24h한도 ${mSum.crossTimeLabel}~`
+      : (mSum.crossCaution
+        ? `⏳ 4시간 경과 (${mSum.crossTimeLabel}~)`
+        : `${mSum.crossTimeLabel}~ ${mSum.last.group === 'APAP' ? '파랑/보라' : '빨강'}`))
     : '투약 없음';
   const crossTone = mSum.last ? (mSum.crossReady ? 'tone-good' : (mSum.crossCaution ? '' : 'tone-warn')) : '';
   const crossValColor = mSum.last
-    ? (mSum.crossReady ? 'var(--good)' : (mSum.crossCaution ? 'var(--brand)' : 'var(--warn)'))
+    ? (mSum.crossReady ? 'var(--good)' : (mSum.crossQuotaLocked ? 'var(--bad)' : (mSum.crossCaution ? 'var(--brand)' : 'var(--warn)')))
     : 'var(--text-3)';
 
   const sameLblTxt = '🔁 동일(6h권장)';
@@ -1094,13 +1096,15 @@ function renderFever() {
   const sameSubTxt = mSum.last
     ? (mSum.sameReady
       ? '6시간 권장간격 충족'
-      : (mSum.sameCaution
-        ? `⏳ 4시간 경과 (${mSum.sameTimeLabel}~)`
-        : `6h ${mSum.sameTimeLabel}~ (4h ${mSum.sameMinTimeLabel})`))
+      : (mSum.sameQuotaLocked
+        ? `🔒24h한도 ${mSum.sameTimeLabel}~ 해제`
+        : (mSum.sameCaution
+          ? `⏳ 4시간 경과 (${mSum.sameTimeLabel}~)`
+          : `6h ${mSum.sameTimeLabel}~ (4h ${mSum.sameMinTimeLabel})`)))
     : '기본 6시간 (4h 경과 표시)';
   const sameTone = mSum.last && mSum.sameReady ? 'tone-good' : '';
   const sameValColor = mSum.last
-    ? (mSum.sameReady ? 'var(--good)' : (mSum.sameCaution ? lastDrugCol : 'var(--text-1)'))
+    ? (mSum.sameReady ? 'var(--good)' : (mSum.sameQuotaLocked ? 'var(--bad)' : (mSum.sameCaution ? lastDrugCol : 'var(--text-1)')))
     : 'var(--text-3)';
 
   parts.push(`
@@ -1135,7 +1139,16 @@ function renderFever() {
         let timerColor = col;
         if (ap.limitReached) {
           timerColor = 'var(--bad)';
-          timerTxt = '🚨 24시간 최대 한도 도달';
+          if (ap.unlockTimeLabel) {
+            const unlockRemShort = (ap.unlockRemainLabel || '').replace(' 남음', '');
+            if (ap.playableAtMs > ap.unlockAtMs) {
+              timerTxt = `🔒 한도해제 ${ap.unlockTimeLabel}(+${ap.unlockFreedMl}mL) · 교차포함 ${ap.playableTimeLabel}~`;
+            } else {
+              timerTxt = `🔒 ${ap.unlockTimeLabel} 한도 해제 · ${unlockRemShort} 남음 (+${ap.unlockFreedMl}mL)`;
+            }
+          } else {
+            timerTxt = '🚨 24시간 최대 한도 도달';
+          }
         } else if (ap.sameReady) {
           timerColor = 'var(--good)';
           timerTxt = '✅ 재복용 가능 (6h 경과)';
@@ -1150,7 +1163,7 @@ function renderFever() {
         return `
           <div class="med-live-bar ${barCls}" style="background:${bg};">
             <div class="med-live-top">
-              <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${dot} <b>${esc(ap.productName)} ${ap.doseMl}mL</b> · <b style="color:${col};">${esc(ap.elapsedLabel)}</b></span>
+              <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${dot} <b>${esc(ap.productName)} ${ap.doseMl}mL</b> · <b style="color:${ap.isQuotaHold ? 'var(--bad)' : col};">${ap.isQuotaHold ? '24h 한도 대기' : esc(ap.elapsedLabel)}</b></span>
               <span class="muted" style="flex-shrink:0;">${esc(ap.atHm)} 복용</span>
             </div>
             <div class="med-live-sub">
@@ -1164,13 +1177,15 @@ function renderFever() {
       ${mSum.nose?.hasRecent ? `
         <div class="med-live-bar ${mSum.nose.limitReached ? 'is-limit' : ''}" style="background:var(--good-soft);">
           <div class="med-live-top">
-            <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">🟢 <b>${esc(mSum.nose.last.productName || '콜대원 노즈에스')} ${mSum.nose.last.doseMl}mL</b> · <b style="color:var(--good);">${esc(mSum.nose.elapsedLabel)}</b></span>
+            <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">🟢 <b>${esc(mSum.nose.last.productName || '콜대원 노즈에스')} ${mSum.nose.last.doseMl}mL</b> · <b style="color:${mSum.nose.limitReached ? 'var(--bad)' : 'var(--good)'};">${esc(mSum.nose.elapsedLabel)}</b></span>
             <span class="muted" style="flex-shrink:0;">${esc(mSum.nose.atHm)} 복용</span>
           </div>
           <div class="med-live-sub">
             <span style="color:${mSum.nose.limitReached ? 'var(--bad)' : 'var(--good)'};overflow:hidden;text-overflow:ellipsis;">
               ${mSum.nose.limitReached
-                ? '🚨 24시간 최대 한도(4회) 도달'
+                ? (mSum.nose.unlockTimeLabel
+                  ? `🔒 ${esc(mSum.nose.unlockTimeLabel)} 한도 해제 (${esc(mSum.nose.unlockRemainLabel)})`
+                  : '🚨 24시간 최대 한도(4회) 도달')
                 : (mSum.nose.sameReady
                   ? '✅ 다음 복용 가능 (4h 경과)'
                   : `⏳ 다음까지 ${esc(mSum.nose.sameRemainLabel.replace(' 남음', ''))} (${esc(mSum.nose.sameTimeLabel)}~)`)}
@@ -1476,17 +1491,21 @@ function openQuickMedSheet(child, doseObj, currentWeight, mSum = null) {
     ? `${currentWeight}kg 기준 1회 권장 ${doseObj.recMl}mL · 4~6시간 간격 · 24h 최대 4회 (${doseObj.maxDailyMl}mL)`
     : `${currentWeight}kg 기준 권장 ${doseObj.recMl}mL (허용 ${doseObj.minMl}~${doseObj.maxMl}mL) · 24h 최대 ${maxDoses}회 (${doseObj.maxDailyMl}mL)`;
 
+  const qInfo = mSum?.quotas?.[doseObj.key] || null;
   const intervalTxt = '권장 6시간 (4h~ 주의)';
+  const quotaHintTail = qInfo && qInfo.count24 > 0 && !qInfo.quotaBlocked
+    ? ` · 잔여 ${qInfo.remainMl}mL(${qInfo.remainDoses}회), ${qInfo.nextDropTimeLabel}에 +${qInfo.nextDropFreedMl}mL 회복`
+    : '';
   const defaultHintTxt = isNose
-    ? `1회 정량 ${doseObj.recMl}mL · 24시간 최대 4회(${doseObj.maxDailyMl}mL) · 다른 감기약 중복 주의`
-    : `1회 허용 ${doseObj.minMl}~${doseObj.maxMl}mL · ${intervalTxt} · 하루 최대 ${maxDoses}회(${doseObj.maxDailyMl}mL)`;
+    ? `1회 정량 ${doseObj.recMl}mL · 24시간 최대 4회(${doseObj.maxDailyMl}mL)${quotaHintTail}`
+    : `1회 허용 ${doseObj.minMl}~${doseObj.maxMl}mL · 하루 최대 ${maxDoses}회(${doseObj.maxDailyMl}mL)${quotaHintTail}`;
 
-  // 실시간 복용 간격 및 24시간 최대 한도 주의 배너
+  // 실시간 복용 간격 및 24시간 최대 한도·해제 시각 안내 배너
   let statusBannerHtml = '';
   if (mSum) {
     if (isNose && mSum.nose) {
       if (mSum.nose.limitReached) {
-        statusBannerHtml = `<div class="alert-banner danger" style="margin-bottom:10px;">🚨 최근 24시간 이미 ${mSum.nose.count24}/4회(${mSum.nose.ml24}/${mSum.nose.maxDailyMl}mL) 복용하여 하루 최대 한도에 도달했습니다.</div>`;
+        statusBannerHtml = `<div class="alert-banner danger" style="margin-bottom:10px;">🔒 24시간 한도 도달 (${mSum.nose.count24}/4회 · ${mSum.nose.ml24}/${mSum.nose.maxDailyMl}mL)<br><b>${esc(mSum.nose.unlockTimeLabel)}</b> (${esc(mSum.nose.unlockRemainLabel)})에 <b>+${mSum.nose.unlockFreedMl}mL</b> 한도가 풀립니다.</div>`;
       } else if (mSum.nose.hasRecent && !mSum.nose.sameReady) {
         statusBannerHtml = `<div class="alert-banner warn" style="margin-bottom:10px;">⏳ 직전 복용 후 ${esc(mSum.nose.elapsedLabel)} · 다음 권장 ${esc(mSum.nose.sameTimeLabel)}~ (${esc(mSum.nose.sameRemainLabel)})</div>`;
       }
@@ -1497,13 +1516,13 @@ function openQuickMedSheet(child, doseObj, currentWeight, mSum = null) {
       const crossWait = mSum.last && mSum.spec?.group !== doseObj.group
         && (Date.now() < mSum.last.ms + (mSum.spec?.crossIntervalHours || 2) * 3600 * 1000);
 
-      if (grpCount >= maxDoses || grpPct >= 100) {
-        statusBannerHtml = `<div class="alert-banner danger" style="margin-bottom:10px;">🚨 최근 24시간 ${doseObj.group === 'APAP' ? '아세트아미노펜' : '브루펜 계열(NSAID)'} 식약처 일일 최대 한도(${grpCount}/${maxDoses}회 · ${grpPct}%) 도달</div>`;
-      } else if (grpPct >= 80) {
-        const usedMlTxt = doseObj.group === 'APAP'
-          ? `${mSum.apapMl24 || 0}/${doseObj.maxDailyMl}mL`
-          : `${grpPct}% (일일 최대 ${doseObj.maxDailyMl}mL)`;
-        statusBannerHtml = `<div class="alert-banner warn" style="margin-bottom:10px;">⚠️ 최근 24시간 누적 복용량이 식약처 일일 상한의 <b>${usedMlTxt}</b>에 도달해 추가 복용 시 한도를 넘을 수 있습니다.</div>`;
+      if (qInfo?.quotaBlocked) {
+        const extraCross = qInfo.playableAtMs > qInfo.unlockAtMs
+          ? `<br>직전 해열제 교차간격(+2h)까지 합치면 <b>${esc(qInfo.playableTimeLabel)}</b> (${esc(qInfo.playableRemainLabel)})부터 복용 가능합니다.`
+          : ` (해제 후 최대 <b>${Math.min(doseObj.maxMl, qInfo.unlockAfterRemainMl)}mL</b> 가능)`;
+        statusBannerHtml = `<div class="alert-banner danger" style="margin-bottom:10px;">🔒 24시간 한도 대기 (${grpCount}/${maxDoses}회 · 잔여 ${qInfo.remainMl}mL)<br><b>${esc(qInfo.unlockTimeLabel)}</b> (${esc(qInfo.unlockRemainLabel)})에 <b>+${qInfo.unlockFreedMl}mL</b> 한도가 풀립니다.${extraCross}</div>`;
+      } else if (grpPct >= 75 || (qInfo && qInfo.remainDoses === 1)) {
+        statusBannerHtml = `<div class="alert-banner warn" style="margin-bottom:10px;">⚠️ 24시간 잔여 한도 <b>${qInfo?.remainMl ?? '-'}mL (${qInfo?.remainDoses ?? '-'}회)</b> 남음 · 첫 한도 회복 <b>${esc(qInfo?.nextDropTimeLabel || '')}</b> (${esc(qInfo?.nextDropRemainLabel || '')} · +${qInfo?.nextDropFreedMl || 0}mL)</div>`;
       } else if (crossWait) {
         statusBannerHtml = `<div class="alert-banner danger" style="margin-bottom:10px;">🚨 직전 ${esc(mSum.last.productName)} ${esc(mSum.elapsedLabel)} · 교차 최소 2시간(${esc(mSum.crossTimeLabel)}~) 전</div>`;
       } else if (sameGrp && !sameGrp.sameReady) {
@@ -1651,27 +1670,45 @@ function openDoseGuideSheet(child, currentWeight, doses, mSum) {
       </div>
 
       <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">
-        <div style="padding:9px 12px;border-radius:12px;border:1px solid var(--border);">
-          <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:750;">
-            <span>🔴 아세트아미노펜 24시간 (최대 5회)</span>
-            <span>${mSum.apapCount24 || 0}/5회 (${mSum.apapMl24 || 0}/${mSum.apapMaxDailyMl || '-'}mL · ${mSum.apapPct}%)</span>
-          </div>
-          <div class="gauge-bar"><i style="width:${Math.min(100, Math.max(mSum.apapPct, ((mSum.apapCount24 || 0) / 5) * 100))}%;background:${(mSum.apapPct >= 85 || (mSum.apapCount24 || 0) >= 5) ? 'var(--bad)' : 'var(--rose)'}"></i></div>
-        </div>
-        <div style="padding:9px 12px;border-radius:12px;border:1px solid var(--border);">
-          <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:750;">
-            <span>🔵🟣 브루펜·맥시부펜(NSAID) 24시간 (최대 4회)</span>
-            <span>${mSum.nsaidCount24 || 0}/4회 (누적 ${mSum.nsaidPct}%)</span>
-          </div>
-          <div class="gauge-bar"><i style="width:${Math.min(100, Math.max(mSum.nsaidPct, ((mSum.nsaidCount24 || 0) / 4) * 100))}%;background:${(mSum.nsaidPct >= 85 || (mSum.nsaidCount24 || 0) >= 4) ? 'var(--bad)' : 'var(--brand)'}"></i></div>
-        </div>
-        <div style="padding:9px 12px;border-radius:12px;border:1px solid var(--border);">
-          <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:750;">
-            <span>🟢 콜대원 노즈에스 24시간 (최대 4회)</span>
-            <span>${mSum.nose?.count24 || 0}/4회 (${mSum.nose?.ml24 || 0}/${mSum.nose?.maxDailyMl || 20}mL)</span>
-          </div>
-          <div class="gauge-bar"><i style="width:${Math.min(100, ((mSum.nose?.count24 || 0) / 4) * 100)}%;background:${mSum.nose?.limitReached ? 'var(--bad)' : 'var(--good)'}"></i></div>
-        </div>
+        ${(() => {
+          const qa = mSum.quotas?.apap;
+          const qn = mSum.quotas?.nsaid;
+          const qnose = mSum.quotas?.nose_s;
+          const subLine = (q) => {
+            if (!q || !q.count24) return '';
+            if (q.quotaBlocked && q.unlockTimeLabel) {
+              const playNote = q.playableAtMs > q.unlockAtMs ? ` · 교차포함 ${esc(q.playableTimeLabel)}~ 가능` : '';
+              return `<div style="margin-top:5px;font-size:11.5px;font-weight:800;color:var(--bad);">🔒 ${esc(q.unlockTimeLabel)} (${esc(q.unlockRemainLabel)})에 +${q.unlockFreedMl}mL 한도 해제${playNote}</div>`;
+            }
+            return `<div class="muted" style="margin-top:4px;font-size:11.5px;">잔여 <b>${q.remainMl}mL (${q.remainDoses}회)</b> · 첫 회복 <b>${esc(q.nextDropTimeLabel)}</b> (${esc(q.nextDropRemainLabel)} · +${q.nextDropFreedMl}mL)</div>`;
+          };
+          return `
+            <div style="padding:9px 12px;border-radius:12px;border:1px solid var(--border);">
+              <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:750;">
+                <span>🔴 아세트아미노펜 24시간 (최대 5회)</span>
+                <span>${mSum.apapCount24 || 0}/5회 (${mSum.apapMl24 || 0}/${mSum.apapMaxDailyMl || '-'}mL · ${mSum.apapPct}%)</span>
+              </div>
+              <div class="gauge-bar"><i style="width:${Math.min(100, Math.max(mSum.apapPct, ((mSum.apapCount24 || 0) / 5) * 100))}%;background:${qa?.quotaBlocked ? 'var(--bad)' : 'var(--rose)'}"></i></div>
+              ${subLine(qa)}
+            </div>
+            <div style="padding:9px 12px;border-radius:12px;border:1px solid var(--border);">
+              <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:750;">
+                <span>🔵🟣 이부·덱시부프로펜(NSAID) 24시간 (최대 4회)</span>
+                <span>${mSum.nsaidCount24 || 0}/4회 (누적 ${mSum.nsaidPct}%)</span>
+              </div>
+              <div class="gauge-bar"><i style="width:${Math.min(100, Math.max(mSum.nsaidPct, ((mSum.nsaidCount24 || 0) / 4) * 100))}%;background:${qn?.quotaBlocked ? 'var(--bad)' : 'var(--brand)'}"></i></div>
+              ${subLine(qn)}
+            </div>
+            <div style="padding:9px 12px;border-radius:12px;border:1px solid var(--border);">
+              <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:750;">
+                <span>🟢 콜대원 노즈에스 24시간 (최대 4회)</span>
+                <span>${mSum.nose?.count24 || 0}/4회 (${mSum.nose?.ml24 || 0}/${mSum.nose?.maxDailyMl || 20}mL)</span>
+              </div>
+              <div class="gauge-bar"><i style="width:${Math.min(100, ((mSum.nose?.count24 || 0) / 4) * 100)}%;background:${mSum.nose?.limitReached ? 'var(--bad)' : 'var(--good)'}"></i></div>
+              ${subLine(qnose)}
+            </div>
+          `;
+        })()}
       </div>
 
       <div style="font-size:12.5px;line-height:1.6;display:flex;flex-direction:column;gap:6px;">

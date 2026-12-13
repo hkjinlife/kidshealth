@@ -225,52 +225,160 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
     return sum + ((Number(m.doseMg) || 0) / maxMg) * 100;
   }, 0));
 
-  // 코감기 시럽(콜대원 노즈에스): 24시간 누적(최대 4회)은 24h 추적하되, 상단 알람 바는 6시간 경과 시 자동 해제
+  // 약물별 24시간 잔여 한도 및 한도 해제(회복) 시각 정밀 계산
+  const buildQuotaWindow = (groupLogs24, repSpec) => {
+    const doseInfo = calcDrugDose(repSpec, w, childBirthDate, todayIso);
+    const maxDoses = doseInfo.maxDailyDoses || (repSpec.group === 'APAP' ? 5 : 4);
+    const maxDailyMl = doseInfo.maxDailyMl || 25;
+    const isNoseDrug = repSpec.key === 'nose_s' || repSpec.group === 'RHINITIS';
+    const minDoseMl = isNoseDrug ? Math.min(2.5, doseInfo.recMl) : doseInfo.minMl;
+    const asc = [...groupLogs24].sort((a, b) => a.ms - b.ms);
+    const fracOf = (x) => {
+      if (isNoseDrug) return (Number(x.doseMl) || 0) / maxDailyMl;
+      return (Number(x.doseMg) || 0) / calcEffectiveMaxDailyMg(specOf(x), w);
+    };
+    const usedFrac = asc.reduce((s, x) => s + fracOf(x), 0);
+    const rawDailyMl = isNoseDrug
+      ? maxDailyMl
+      : (calcEffectiveMaxDailyMg(repSpec, w) / repSpec.concMgPerMl);
+    const remainMl = Number(Math.max(0, (1 - usedFrac) * rawDailyMl).toFixed(1));
+    const remainDoses = Math.max(0, maxDoses - asc.length);
+    const quotaBlocked = asc.length >= maxDoses || (remainMl + 0.05 < minDoseMl);
+
+    let nextDropAtMs = 0;
+    let nextDropTimeLabel = '';
+    let nextDropRemainLabel = '';
+    let nextDropFreedMl = 0;
+    if (asc.length > 0) {
+      nextDropAtMs = asc[0].ms + 24 * 3600 * 1000;
+      nextDropTimeLabel = fmtHM(nextDropAtMs);
+      nextDropRemainLabel = fmtRemain(nextDropAtMs - nowMs);
+      nextDropFreedMl = Number((fracOf(asc[0]) * rawDailyMl).toFixed(1));
+    }
+
+    let unlockAtMs = 0;
+    let unlockTimeLabel = '';
+    let unlockRemainLabel = '';
+    let unlockFreedMl = 0;
+    let unlockAfterRemainMl = remainMl;
+    if (quotaBlocked && asc.length > 0) {
+      for (let k = 0; k < asc.length; k += 1) {
+        const rem = asc.slice(k + 1);
+        const afterFrac = rem.reduce((s, x) => s + fracOf(x), 0);
+        const afterRemMl = Number(Math.max(0, (1 - afterFrac) * rawDailyMl).toFixed(1));
+        if (rem.length < maxDoses && afterRemMl + 0.05 >= minDoseMl) {
+          unlockAtMs = asc[k].ms + 24 * 3600 * 1000;
+          unlockTimeLabel = fmtHM(unlockAtMs);
+          unlockRemainLabel = fmtRemain(unlockAtMs - nowMs);
+          unlockAfterRemainMl = afterRemMl;
+          unlockFreedMl = Number(Math.max(0, afterRemMl - remainMl).toFixed(1));
+          break;
+        }
+      }
+    }
+
+    // 동일계열 최소 간격 및 직전 반대계열 교차 간격까지 합산한 실제 최소 복용 가능 시각
+    let playableAtMs = unlockAtMs;
+    if (!isNoseDrug && unlockAtMs > 0) {
+      const grpLast = groupLogs24[0];
+      const grpMinAt = grpLast
+        ? grpLast.ms + (repSpec.minSameIntervalHours || 4) * 3600 * 1000
+        : 0;
+      const oppActive = feverActive6.find((x) => specOf(x).group !== repSpec.group);
+      const oppCrossAt = oppActive
+        ? oppActive.ms + (specOf(oppActive).crossIntervalHours || 2) * 3600 * 1000
+        : 0;
+      playableAtMs = Math.max(unlockAtMs, grpMinAt, oppCrossAt);
+    } else if (isNoseDrug && unlockAtMs > 0 && groupLogs24[0]) {
+      playableAtMs = Math.max(unlockAtMs, groupLogs24[0].ms + 4 * 3600 * 1000);
+    }
+
+    return {
+      count24: asc.length,
+      maxDoses,
+      maxDailyMl,
+      minDoseMl,
+      remainMl,
+      remainDoses,
+      quotaBlocked,
+      nextDropAtMs,
+      nextDropTimeLabel,
+      nextDropRemainLabel,
+      nextDropFreedMl,
+      unlockAtMs,
+      unlockTimeLabel,
+      unlockRemainLabel,
+      unlockFreedMl,
+      unlockAfterRemainMl,
+      playableAtMs,
+      playableTimeLabel: playableAtMs ? fmtHM(playableAtMs) : '',
+      playableRemainLabel: playableAtMs ? fmtRemain(playableAtMs - nowMs) : '',
+    };
+  };
+
+  // 코감기 시럽(콜대원 노즈에스): 6시간 경과 시 상단 알람 해제하되, 24h 한도 도달 상태면 해제 시각까지 상단에 표시
   const noseSpec = ANTIPYRETICS.find((a) => a.key === 'nose_s');
-  const noseDose = noseSpec ? calcDrugDose(noseSpec, w, childBirthDate, todayIso) : { maxDailyMl: 20 };
   const noseLogs = logs.filter((m) => m.drugKey === 'nose_s' || m.group === 'RHINITIS');
   const nose24 = recent24.filter((m) => m.drugKey === 'nose_s' || m.group === 'RHINITIS');
   const lastNose = noseLogs[0] || null;
   const noseMl24 = Number(nose24.reduce((s, m) => s + (Number(m.doseMl) || 0), 0).toFixed(1));
-  const noseMaxDailyMl = noseDose.maxDailyMl || 20;
+  const qApap = buildQuotaWindow(apap24Logs, ANTIPYRETICS[0]);
+  const qIbu = buildQuotaWindow(nsaid24Logs, ANTIPYRETICS[1]);
+  const qDex = buildQuotaWindow(nsaid24Logs, ANTIPYRETICS[2]);
+  const qNose = noseSpec ? buildQuotaWindow(nose24, noseSpec) : { maxDailyMl: 20, quotaBlocked: false };
+  const repNsaidKey = nsaid24Logs[0] && specOf(nsaid24Logs[0]).key === 'ibu' ? 'ibu' : 'dex';
+  const qNsaid = repNsaidKey === 'ibu' ? qIbu : qDex;
+  const quotas = { apap: qApap, ibu: qIbu, dex: qDex, nose_s: qNose, nsaid: qNsaid };
+
+  const noseMaxDailyMl = qNose.maxDailyMl || 20;
   let nose = {
+    ...qNose,
     hasRecent: false,
     count24: nose24.length,
     ml24: noseMl24,
     maxDoses: 4,
     maxDailyMl: noseMaxDailyMl,
-    limitReached: nose24.length >= 4 || noseMl24 >= noseMaxDailyMl,
+    limitReached: qNose.quotaBlocked,
   };
   if (lastNose) {
     const nElapsed = nowMs - lastNose.ms;
     const nNextAt = lastNose.ms + 4 * 3600 * 1000;
     nose = {
       ...nose,
-      hasRecent: nElapsed >= 0 && nElapsed < ACTIVE_ALARM_MS,
+      hasRecent: (nElapsed >= 0 && nElapsed < ACTIVE_ALARM_MS) || qNose.quotaBlocked,
       last: lastNose,
       atHm: fmtHM(lastNose.ms),
       elapsedLabel: fmtElapsed(nElapsed),
-      sameReady: nowMs >= nNextAt,
+      sameReady: nowMs >= nNextAt && !qNose.quotaBlocked,
       sameTimeLabel: fmtHM(nNextAt),
       sameRemainLabel: fmtRemain(nNextAt - nowMs),
     };
   }
 
-  // 최근 6시간 내 복용한 해열제만 상단 약물 알람 바로 표시 (6시간이 지나면 자동으로 사라짐)
+  // 최근 6시간 내 복용한 해열제 + 6시간이 지났더라도 24시간 한도에 걸려 대기 중인 해열제는 해제 시각까지 상단에 표시
+  const displayCandidates = [...feverActive6];
+  if (qApap.quotaBlocked && apap24Logs[0] && !displayCandidates.some((x) => specOf(x).group === 'APAP')) {
+    displayCandidates.push(apap24Logs[0]);
+  }
+  if (qNsaid.quotaBlocked && nsaid24Logs[0] && !displayCandidates.some((x) => specOf(x).group === 'NSAID')) {
+    displayCandidates.push(nsaid24Logs[0]);
+  }
+
   const seenKeys = new Set();
   const activeAntipyretics = [];
-  feverActive6.forEach((m) => {
+  displayCandidates.forEach((m) => {
     const dSpec = specOf(m);
     if (seenKeys.has(dSpec.key)) return;
     seenKeys.add(dSpec.key);
 
+    const q = quotas[dSpec.key] || qApap;
     const dElapsed = nowMs - m.ms;
-    const groupLast = feverActive6.find((x) => specOf(x).group === dSpec.group) || m;
+    const groupLast = fever24.find((x) => specOf(x).group === dSpec.group) || m;
     const minHours = dSpec.minSameIntervalHours || dSpec.sameIntervalHours;
     const dRecAt = groupLast.ms + dSpec.sameIntervalHours * 3600 * 1000;
     const dMinAt = groupLast.ms + minHours * 3600 * 1000;
-    const sameReady = nowMs >= dRecAt;
-    const sameCaution = !sameReady && nowMs >= dMinAt;
+    const sameReady = nowMs >= dRecAt && !q.quotaBlocked;
+    const sameCaution = !q.quotaBlocked && !sameReady && nowMs >= dMinAt;
 
     const maxDoses = dSpec.maxDailyDoses || (dSpec.group === 'APAP' ? 5 : 4);
     const count24 = dSpec.group === 'APAP' ? apapCount24 : nsaidCount24;
@@ -280,7 +388,7 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
     const maxDailyMl = Number((calcEffectiveMaxDailyMg(dSpec, w) / dSpec.concMgPerMl).toFixed(1));
     const mixedNsaid24 = dSpec.group === 'NSAID' && nsaidKeys24.size > 1;
     const groupPct24 = dSpec.group === 'APAP' ? apapPct : nsaidPct;
-    const limitReached = count24 >= maxDoses || groupPct24 >= 100;
+    const limitReached = q.quotaBlocked;
 
     activeAntipyretics.push({
       drugKey: dSpec.key,
@@ -293,6 +401,7 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
       atHm: fmtHM(m.ms),
       elapsedMs: dElapsed,
       elapsedLabel: fmtElapsed(dElapsed),
+      isQuotaHold: dElapsed >= ACTIVE_ALARM_MS && q.quotaBlocked,
       sameIntervalHours: dSpec.sameIntervalHours,
       minSameIntervalHours: minHours,
       sameReady,
@@ -308,16 +417,30 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
       mixedNsaid24,
       groupPct24,
       limitReached,
+      remainMl: q.remainMl,
+      remainDoses: q.remainDoses,
+      nextDropTimeLabel: q.nextDropTimeLabel,
+      nextDropRemainLabel: q.nextDropRemainLabel,
+      nextDropFreedMl: q.nextDropFreedMl,
+      unlockAtMs: q.unlockAtMs,
+      unlockTimeLabel: q.unlockTimeLabel,
+      unlockRemainLabel: q.unlockRemainLabel,
+      unlockFreedMl: q.unlockFreedMl,
+      unlockAfterRemainMl: q.unlockAfterRemainMl,
+      playableAtMs: q.playableAtMs,
+      playableTimeLabel: q.playableTimeLabel,
+      playableRemainLabel: q.playableRemainLabel,
     });
   });
 
-  // 마지막 해열제 복용 후 6시간이 지나면 상단 교차·동일 타이머 알람도 자동 초기화
+  // 마지막 해열제 복용 후 6시간이 지나면 상단 교차·동일 타이머는 초기화하되, 한도 대기 바(activeAntipyretics)는 그대로 반환
   const last = feverActive6[0] || null;
   if (!last) {
     return {
-      hasRecent: nose.hasRecent,
+      hasRecent: nose.hasRecent || activeAntipyretics.length > 0,
       last: null,
-      activeAntipyretics: [],
+      activeAntipyretics,
+      quotas,
       nose,
       apapCount24,
       apapMl24,
@@ -333,24 +456,32 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
   const spec = specOf(last);
   const elapsedMs = nowMs - last.ms;
 
-  // 교차복용 가능 시각: 직전 해열제 + 2시간을 기본으로 하되, 반대 계열을 이전에 먹였다면 최소 안전 간격(4시간)만 함께 충족하면 가능
+  // 교차복용 가능 시각: 직전 해열제 + 2시간, 반대 계열 최소 4시간, 그리고 반대 계열 24시간 한도 해제 시각을 모두 충족해야 가능
   const oppLast = feverActive6.find((m) => specOf(m).group !== spec.group);
   const oppSpec = oppLast ? specOf(oppLast) : null;
   const oppMinReadyMs = oppLast && oppSpec
     ? oppLast.ms + (oppSpec.minSameIntervalHours || 4) * 3600 * 1000
     : 0;
+  const oppQuota = spec.group === 'APAP' ? qNsaid : qApap;
+  const oppQuotaUnlockMs = oppQuota.quotaBlocked ? (oppQuota.unlockAtMs || 0) : 0;
 
   const baseCrossMs = last.ms + spec.crossIntervalHours * 3600 * 1000;
-  const crossAtMs = Math.max(baseCrossMs, oppMinReadyMs);
+  const intervalCrossMs = Math.max(baseCrossMs, oppMinReadyMs);
+  const crossAtMs = Math.max(intervalCrossMs, oppQuotaUnlockMs);
+  const crossQuotaLocked = oppQuotaUnlockMs > intervalCrossMs && nowMs < oppQuotaUnlockMs;
   const crossMinAtMs = crossAtMs;
   const crossReady = nowMs >= crossAtMs;
   const crossCaution = false;
 
+  const sameQuota = spec.group === 'APAP' ? qApap : qNsaid;
+  const sameQuotaUnlockMs = sameQuota.quotaBlocked ? (sameQuota.unlockAtMs || 0) : 0;
   const minSameHours = spec.minSameIntervalHours || spec.sameIntervalHours;
-  const sameAtMs = last.ms + spec.sameIntervalHours * 3600 * 1000;
-  const sameMinAtMs = last.ms + minSameHours * 3600 * 1000;
+  const baseSameAtMs = last.ms + spec.sameIntervalHours * 3600 * 1000;
+  const sameAtMs = Math.max(baseSameAtMs, sameQuotaUnlockMs);
+  const sameQuotaLocked = sameQuotaUnlockMs > baseSameAtMs && nowMs < sameQuotaUnlockMs;
+  const sameMinAtMs = Math.max(last.ms + minSameHours * 3600 * 1000, sameQuotaUnlockMs);
   const sameReady = nowMs >= sameAtMs;
-  const sameCaution = !sameReady && nowMs >= sameMinAtMs;
+  const sameCaution = !sameQuotaLocked && !sameReady && nowMs >= sameMinAtMs;
 
   const crossGroupName = spec.group === 'APAP'
     ? '이부프로펜 또는 덱시부프로펜(맥시부펜) 중 1종'
@@ -365,17 +496,20 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
     last,
     lastAtHm: fmtHM(last.ms),
     activeAntipyretics,
+    quotas,
     nose,
     spec,
     elapsedLabel: fmtElapsed(elapsedMs),
     crossReady,
     crossCaution,
+    crossQuotaLocked,
     crossTimeLabel: fmtHM(crossAtMs),
     crossRemainLabel: fmtRemain(crossAtMs - nowMs),
     crossMinTimeLabel: fmtHM(crossMinAtMs),
     crossGroupName,
     sameReady,
     sameCaution,
+    sameQuotaLocked,
     sameTimeLabel: fmtHM(sameAtMs),
     sameRemainLabel: fmtRemain(sameAtMs - nowMs),
     sameMinTimeLabel: fmtHM(sameMinAtMs),
