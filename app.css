@@ -272,7 +272,79 @@ h3 { font-size: 12.5px; margin: 0; font-weight: 800; color: var(--text-3); lette
 .mini-item-icon { font-size: 15px; line-height: 1; flex-shrink: 0; }
 .mini-item-name { font-size: 12.5px; font-weight: 750; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* ---------- 발열·투약 최상단 3칸 보드 & 원터치 4열 타일 ---------- */
+/* ---------- 발열·투약 통합 라이브 보드 (체온 상단 바 + 2x2 상시 약물 잔여량·투약 카드) ---------- */
+.cockpit-temp-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding-bottom: 11px; margin-bottom: 10px; border-bottom: 1px solid var(--border);
+}
+.cockpit-temp-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.cockpit-temp-val {
+  font-size: 25px; font-weight: 900; letter-spacing: -0.03em; line-height: 1.05;
+  font-variant-numeric: tabular-nums; flex-shrink: 0;
+}
+.cockpit-temp-meta { min-width: 0; }
+.cockpit-temp-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.btn-temp-rec {
+  background: var(--orange); border-color: var(--orange); color: #fff;
+  border-radius: 13px; padding: 8.5px 12px; font-size: 12.5px; font-weight: 850;
+}
+
+.drug-cockpit-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+}
+@media (min-width: 760px) {
+  .drug-cockpit-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.dc-card {
+  border-radius: 15px; padding: 10px 10.5px; cursor: pointer; font-family: inherit; text-align: left;
+  display: flex; flex-direction: column; justify-content: space-between; gap: 7px; min-width: 0;
+  border: 1px solid var(--border); background: var(--subtle); color: var(--text-1);
+  transition: transform 0.08s ease;
+}
+.dc-card:active { transform: scale(0.98); }
+.dc-card.apap { background: color-mix(in srgb, var(--rose-soft) 68%, var(--card)); border-color: color-mix(in srgb, var(--rose) 28%, transparent); }
+.dc-card.ibu  { background: color-mix(in srgb, var(--brand-soft) 68%, var(--card)); border-color: color-mix(in srgb, var(--brand) 28%, transparent); }
+.dc-card.dex  { background: color-mix(in srgb, var(--purple-soft) 68%, var(--card)); border-color: color-mix(in srgb, var(--purple) 28%, transparent); }
+.dc-card.nose_s { background: color-mix(in srgb, var(--good-soft) 68%, var(--card)); border-color: color-mix(in srgb, var(--good) 28%, transparent); }
+.dc-card.is-locked { border-color: color-mix(in srgb, var(--bad) 50%, transparent); }
+
+.dc-head { display: flex; align-items: center; justify-content: space-between; gap: 5px; min-width: 0; }
+.dc-name { font-size: 12px; font-weight: 850; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dc-pill {
+  font-size: 10.5px; font-weight: 850; padding: 2px 7px; border-radius: 999px;
+  white-space: nowrap; flex-shrink: 0; font-variant-numeric: tabular-nums;
+}
+.dc-pill.st-ready { background: color-mix(in srgb, var(--good) 16%, transparent); color: var(--good); }
+.dc-pill.st-caution_ready { background: color-mix(in srgb, var(--brand) 15%, transparent); color: var(--brand); }
+.dc-pill.st-wait { background: color-mix(in srgb, var(--warn) 17%, transparent); color: var(--warn); }
+.dc-pill.st-locked { background: color-mix(in srgb, var(--bad) 16%, transparent); color: var(--bad); }
+.dc-pill.st-age { background: var(--subtle-2); color: var(--text-3); }
+
+.dc-body { min-width: 0; }
+.dc-main {
+  font-size: 14.5px; font-weight: 900; letter-spacing: -0.02em; line-height: 1.2;
+  font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dc-sub {
+  font-size: 11px; color: var(--text-3); margin-top: 2px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+.dc-foot { display: flex; flex-direction: column; gap: 4px; }
+.dc-rem {
+  font-size: 11px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -0.02em;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dc-meter {
+  width: 100%; height: 5.5px; border-radius: 999px; overflow: hidden;
+  background: color-mix(in srgb, var(--text-3) 18%, transparent);
+}
+.dc-meter > i { display: block; height: 100%; border-radius: 999px; }
+
+.cockpit-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-top: 9px; font-size: 11.5px;
+}
 .fever-status-3 {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; text-align: center;
 }

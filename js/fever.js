@@ -330,6 +330,158 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
   const qNsaid = repNsaidKey === 'ibu' ? qIbu : qDex;
   const quotas = { apap: qApap, ibu: qIbu, dex: qDex, nose_s: qNose, nsaid: qNsaid };
 
+  // 4개 약물 상시 라이브 카드(2x2 통합 보드용): 가능 여부, 실제 가능 시각, 24h 잔여량 게이지, 클릭 시 상세 사유 통합 산출
+  const CARD_NAMES = {
+    apap: '아세트아미노펜',
+    ibu: '이부프로펜',
+    dex: '맥시부펜',
+    nose_s: '콜대원 노즈에스',
+  };
+  const CARD_DOTS = { apap: '🔴', ibu: '🔵', dex: '🟣', nose_s: '🟢' };
+
+  const drugCards = ANTIPYRETICS.map((dSpec) => {
+    const isNose = dSpec.key === 'nose_s' || dSpec.group === 'RHINITIS';
+    const doseInfo = calcDrugDose(dSpec, w, childBirthDate, todayIso);
+    const q = quotas[dSpec.key] || qApap;
+    const labelName = CARD_NAMES[dSpec.key] || dSpec.defaultProduct || dSpec.shortName;
+    const dot = CARD_DOTS[dSpec.key] || '💊';
+
+    const ownLast = isNose
+      ? (nose24[0] || null)
+      : (fever24.find((x) => specOf(x).key === dSpec.key) || null);
+    const grpLast = isNose
+      ? (nose24[0] || null)
+      : (fever24.find((x) => specOf(x).group === dSpec.group) || null);
+    const oppLast = isNose
+      ? null
+      : (fever24.find((x) => specOf(x).group !== dSpec.group) || null);
+
+    const sameMinAtMs = grpLast
+      ? grpLast.ms + (isNose ? 4 : (dSpec.minSameIntervalHours || 4)) * 3600 * 1000
+      : 0;
+    const sameRecAtMs = grpLast
+      ? grpLast.ms + (isNose ? 4 : dSpec.sameIntervalHours) * 3600 * 1000
+      : 0;
+    const oppCrossAtMs = oppLast
+      ? oppLast.ms + (specOf(oppLast).crossIntervalHours || 2) * 3600 * 1000
+      : 0;
+    const quotaUnlockAtMs = q.quotaBlocked ? (q.unlockAtMs || 0) : 0;
+
+    const earliestAllowedMs = Math.max(sameMinAtMs, oppCrossAtMs, quotaUnlockAtMs);
+    const fullRecAllowedMs = Math.max(sameRecAtMs, oppCrossAtMs, quotaUnlockAtMs);
+
+    let state = 'ready';
+    let badgeTxt = '● 지금 가능';
+    let mainTxt = '';
+    let subTxt = '';
+    let reasonHtml = '';
+
+    if (!doseInfo.ageAllowed && !isNose) {
+      state = 'age_blocked';
+      badgeTxt = `${dSpec.minAgeMonths}m 미만`;
+      mainTxt = '처방 확인';
+      subTxt = `생후 ${dSpec.minAgeMonths}개월 미만 주의`;
+      reasonHtml = `⚠️ 생후 ${dSpec.minAgeMonths}개월 미만 영아는 전문의 처방 없이 임의 투여하지 않습니다.`;
+    } else if (q.quotaBlocked && nowMs < earliestAllowedMs) {
+      state = 'locked';
+      badgeTxt = '🔒 한도 대기';
+      mainTxt = `${fmtHM(earliestAllowedMs)} 가능`;
+      const remWait = fmtRemain(earliestAllowedMs - nowMs).replace(' 남음', '');
+      subTxt = earliestAllowedMs > quotaUnlockAtMs
+        ? `${remWait} 후 (${q.unlockTimeLabel} 한도해제)`
+        : `${remWait} 후 (+${q.unlockFreedMl}mL 회복)`;
+      const extraPlay = earliestAllowedMs > quotaUnlockAtMs
+        ? `<br>• 교차·복용 간격 포함 실제 가능 시각 <b>${fmtHM(earliestAllowedMs)}~</b>`
+        : ` (해제 후 최대 <b>${Number(Math.min(doseInfo.maxMl, q.unlockAfterRemainMl).toFixed(1))}mL</b> 가능)`;
+      reasonHtml = `🔒 최근 24시간 한도 도달 (${q.count24}/${q.maxDoses}회 · 잔여 ${q.remainMl}/${q.maxDailyMl}mL)<br>• 한도 해제 <b>${q.unlockTimeLabel}</b> (${q.unlockRemainLabel})에 <b>+${q.unlockFreedMl}mL</b> 회복${extraPlay}`;
+    } else if (nowMs < earliestAllowedMs) {
+      state = 'wait';
+      const remWait = fmtRemain(earliestAllowedMs - nowMs).replace(' 남음', '');
+      badgeTxt = `${remWait} 후`;
+      mainTxt = `${fmtHM(earliestAllowedMs)} 가능`;
+      if (oppCrossAtMs > sameMinAtMs && oppLast) {
+        subTxt = `${oppLast.productName} 교차 대기 (${fmtHM(oppLast.ms)})`;
+        reasonHtml = `⏳ 직전 ${oppLast.productName}(${fmtHM(oppLast.ms)}, ${oppLast.doseMl}mL) 복용 후 <b>${fmtElapsed(nowMs - oppLast.ms)}</b> 경과했습니다.<br>• 교차복용 최소 2시간 간격 기준 <b>${fmtHM(earliestAllowedMs)}</b> (${fmtRemain(earliestAllowedMs - nowMs)})부터 가능합니다.`;
+      } else if (ownLast && grpLast && ownLast.id === grpLast.id) {
+        subTxt = `${fmtHM(ownLast.ms)}에 ${ownLast.doseMl}mL (${fmtElapsed(nowMs - ownLast.ms)})`;
+        reasonHtml = isNose
+          ? `⏳ 직전 ${fmtHM(ownLast.ms)}에 ${ownLast.doseMl}mL 복용 (${fmtElapsed(nowMs - ownLast.ms)}) · 4시간 간격 기준 <b>${fmtHM(earliestAllowedMs)}</b>부터 가능합니다.`
+          : `⏳ 직전 ${fmtHM(ownLast.ms)}에 ${ownLast.doseMl}mL 복용 (${fmtElapsed(nowMs - ownLast.ms)})<br>• 최소 4시간 간격 <b>${fmtHM(sameMinAtMs)}~</b> (권장 6시간 <b>${fmtHM(sameRecAtMs)}~</b>)`;
+      } else if (grpLast) {
+        subTxt = `${grpLast.productName} 동일계열 대기 (${fmtHM(grpLast.ms)})`;
+        reasonHtml = `⏳ 같은 NSAID 계열인 ${grpLast.productName}(${fmtHM(grpLast.ms)}, ${grpLast.doseMl}mL)을 <b>${fmtElapsed(nowMs - grpLast.ms)}</b> 전에 복용해 교차복용할 수 없습니다.<br>• 최소 4시간 간격 <b>${fmtHM(sameMinAtMs)}~</b> (권장 6시간 <b>${fmtHM(sameRecAtMs)}~</b>)`;
+      } else {
+        subTxt = '복용 간격 대기 중';
+        reasonHtml = `⏳ <b>${fmtHM(earliestAllowedMs)}</b>부터 복용 가능합니다.`;
+      }
+    } else if (isNose && !doseInfo.ageAllowed) {
+      state = 'age_caution';
+      badgeTxt = '2세 미만';
+      mainTxt = '처방 시 입력';
+      subTxt = '만 24개월 이상 권장';
+      reasonHtml = '⚠️ 식약처 기준 만 2세(24개월) 미만은 의사 처방 용량이 있는 경우에만 투여합니다.';
+    } else if (!isNose && nowMs >= earliestAllowedMs && nowMs < fullRecAllowedMs) {
+      state = 'caution_ready';
+      badgeTxt = '⏳ 4h 경과';
+      const capRec = Number(Math.min(doseInfo.recMl, q.remainMl).toFixed(1));
+      mainTxt = `가능 · ${capRec}mL`;
+      subTxt = `6h권장 ${fmtHM(fullRecAllowedMs)}~ (${fmtRemain(fullRecAllowedMs - nowMs).replace(' 남음', '')})`;
+      reasonHtml = `⏳ 직전 ${grpLast ? grpLast.productName : labelName}(${grpLast ? `${fmtHM(grpLast.ms)}, ${grpLast.doseMl}mL` : ''}) 복용 후 <b>${grpLast ? fmtElapsed(nowMs - grpLast.ms) : '4시간 이상'}</b> 경과했습니다.<br>• 최소 4시간이 지나 지금 투여 가능하며, 여유 시 권장 6시간 시각은 <b>${fmtHM(fullRecAllowedMs)}</b>입니다.`;
+    } else {
+      state = 'ready';
+      badgeTxt = '● 지금 가능';
+      if (q.remainMl < doseInfo.recMl) {
+        mainTxt = `최대 ${q.remainMl}mL 가능`;
+      } else if (dSpec.key === 'apap' && doseInfo.minMl <= 7.5 && doseInfo.maxMl >= 7.5 && Math.abs(doseInfo.recMl - 7.5) >= 0.3) {
+        mainTxt = `권장 ${doseInfo.recMl}~7.5mL`;
+      } else {
+        mainTxt = `권장 ${doseInfo.recMl}mL`;
+      }
+      if (ownLast) {
+        subTxt = `마지막 ${fmtElapsed(nowMs - ownLast.ms)} (${ownLast.doseMl}mL)`;
+      } else if (grpLast && !isNose) {
+        subTxt = `${grpLast.productName} ${fmtElapsed(nowMs - grpLast.ms)}`;
+      } else if (isNose) {
+        subTxt = '콧물·코막힘 (해열제 무관)';
+      } else {
+        subTxt = `허용 ${doseInfo.minMl}~${doseInfo.maxMl}mL`;
+      }
+      reasonHtml = `✅ 복용 간격과 한도를 모두 충족해 지금 바로 투여 가능합니다.${ownLast ? ` (마지막 복용 ${fmtHM(ownLast.ms)} · ${ownLast.doseMl}mL, ${fmtElapsed(nowMs - ownLast.ms)})` : ''}`;
+    }
+
+    const pctLeft = q.maxDailyMl > 0
+      ? Math.max(0, Math.min(100, Math.round((q.remainMl / q.maxDailyMl) * 100)))
+      : 100;
+    let remTxt = `잔여 ${q.remainMl}mL (${q.remainDoses}회)`;
+    if (q.quotaBlocked && q.unlockTimeLabel) {
+      remTxt = `잔여 ${q.remainMl}mL (${q.unlockTimeLabel} +${q.unlockFreedMl}mL)`;
+    } else if (dSpec.group === 'NSAID' && nsaidKeys24.size > 1) {
+      remTxt = `합산 잔여 ${q.remainMl}mL (${q.remainDoses}회)`;
+    }
+
+    const quotaDetailHtml = `24h 잔여 한도 <b>${q.remainMl} / ${q.maxDailyMl}mL</b> (${q.remainDoses}/${q.maxDoses}회 남음)${q.count24 > 0 && !q.quotaBlocked ? ` · 첫 회복 <b>${q.nextDropTimeLabel}</b> (+${q.nextDropFreedMl}mL)` : ''}`;
+
+    return {
+      key: dSpec.key,
+      group: dSpec.group,
+      dot,
+      labelName,
+      doseInfo,
+      quota: q,
+      state,
+      badgeTxt,
+      mainTxt,
+      subTxt,
+      remTxt,
+      pctLeft,
+      earliestAllowedMs,
+      earliestTimeLabel: earliestAllowedMs ? fmtHM(earliestAllowedMs) : '',
+      fullRecAllowedMs,
+      reasonHtml,
+      quotaDetailHtml,
+    };
+  });
+
   const noseMaxDailyMl = qNose.maxDailyMl || 20;
   let nose = {
     ...qNose,
@@ -440,6 +592,7 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
       hasRecent: nose.hasRecent || activeAntipyretics.length > 0,
       last: null,
       activeAntipyretics,
+      drugCards,
       quotas,
       nose,
       apapCount24,
@@ -496,6 +649,7 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
     last,
     lastAtHm: fmtHM(last.ms),
     activeAntipyretics,
+    drugCards,
     quotas,
     nose,
     spec,

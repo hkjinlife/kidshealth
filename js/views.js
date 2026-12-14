@@ -1065,180 +1065,70 @@ function renderFever() {
     parts.push(`<div class="alert-banner danger">🚨 생후 3개월 미만 영아 38.0°C 이상 발열은 해열제 임의 투여 전 즉시 소아응급실 진료가 필요합니다!</div>`);
   }
 
-  // 1순위 최상단: 실시간 상태 3칸 + 최근 열·투약 내역 리스트
-  const tempValTxt = fSum.latest ? `${fSum.latest.tempC.toFixed(1)}°C` : '-';
-  const tempSubTxt = fSum.latest ? fSum.latestElapsed : '기록 없음';
-  const tempTone = fSum.latest?.tempC >= 38.0 ? 'tone-orange' : '';
+  // 1순위 최상단 통합 라이브 보드: 현재 체온 바 + 2x2 상시 약물 상태·24h 잔여량·원터치 투약 카드
+  const tempCl = fSum.latest ? classifyTemp(fSum.latest.tempC) : null;
+  const tempValTxt = fSum.latest ? `${fSum.latest.tempC.toFixed(1)}°C` : '-.-°C';
+  const tempValCol = tempCl ? (fSum.latest.tempC >= 37.5 ? tempCl.color : 'var(--text-1)') : 'var(--text-3)';
+  const tempSubTxt = fSum.latest
+    ? `${fSum.latest.site || '고막'} · ${fSum.latestElapsed}`
+    : '체온 기록 없음';
 
-  const lastDrugCol = mSum.last
-    ? (mSum.last.drugKey === 'apap' ? 'var(--rose)' : (mSum.last.drugKey === 'ibu' ? 'var(--brand)' : 'var(--purple)'))
-    : 'var(--text-3)';
-
-  const crossValTxt = mSum.last
-    ? (mSum.crossReady ? '가능' : mSum.crossRemainLabel.replace(' 남음', ''))
-    : '-';
-  const crossSubTxt = mSum.last
-    ? (mSum.crossQuotaLocked
-      ? `🔒24h한도 ${mSum.crossTimeLabel}~`
-      : (mSum.crossCaution
-        ? `⏳ 4시간 경과 (${mSum.crossTimeLabel}~)`
-        : `${mSum.crossTimeLabel}~ ${mSum.last.group === 'APAP' ? '파랑/보라' : '빨강'}`))
-    : '투약 없음';
-  const crossTone = mSum.last ? (mSum.crossReady ? 'tone-good' : (mSum.crossCaution ? '' : 'tone-warn')) : '';
-  const crossValColor = mSum.last
-    ? (mSum.crossReady ? 'var(--good)' : (mSum.crossQuotaLocked ? 'var(--bad)' : (mSum.crossCaution ? 'var(--brand)' : 'var(--warn)')))
-    : 'var(--text-3)';
-
-  const sameLblTxt = '🔁 동일(6h권장)';
-  const sameValTxt = mSum.last
-    ? (mSum.sameReady ? '가능' : mSum.sameRemainLabel.replace(' 남음', ''))
-    : '-';
-  const sameSubTxt = mSum.last
-    ? (mSum.sameReady
-      ? '6시간 권장간격 충족'
-      : (mSum.sameQuotaLocked
-        ? `🔒24h한도 ${mSum.sameTimeLabel}~ 해제`
-        : (mSum.sameCaution
-          ? `⏳ 4시간 경과 (${mSum.sameTimeLabel}~)`
-          : `6h ${mSum.sameTimeLabel}~ (4h ${mSum.sameMinTimeLabel})`)))
-    : '기본 6시간 (4h 경과 표시)';
-  const sameTone = mSum.last && mSum.sameReady ? 'tone-good' : '';
-  const sameValColor = mSum.last
-    ? (mSum.sameReady ? 'var(--good)' : (mSum.sameQuotaLocked ? 'var(--bad)' : (mSum.sameCaution ? lastDrugCol : 'var(--text-1)')))
-    : 'var(--text-3)';
+  const drugCards = mSum.drugCards || [];
 
   parts.push(`
     <section class="card">
-      <div class="fever-status-3">
-        <div class="fstat-tile ${tempTone}">
-          <div class="fstat-lbl">🌡️ 최근 체온</div>
-          <div class="fstat-val" style="color:${fSum.latest?.tempC >= 38 ? 'var(--orange)' : 'var(--text-1)'}">${esc(tempValTxt)}</div>
-          <div class="fstat-sub">${esc(tempSubTxt)}</div>
+      <div class="cockpit-temp-row">
+        <div class="cockpit-temp-left">
+          <div class="cockpit-temp-val" style="color:${tempValCol};">${esc(tempValTxt)}</div>
+          <div class="cockpit-temp-meta">
+            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+              ${tempCl ? `<span class="badge" style="background:${tempCl.color}20;color:${tempCl.color};">${esc(tempCl.label)}</span>` : ''}
+              <span class="muted">${currentWeight}kg 기준</span>
+            </div>
+            <div class="muted" style="margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(tempSubTxt)}</div>
+          </div>
         </div>
-        <div class="fstat-tile ${crossTone}">
-          <div class="fstat-lbl">🔄 교차(+2h)</div>
-          <div class="fstat-val" style="color:${crossValColor}">${esc(crossValTxt)}</div>
-          <div class="fstat-sub">${esc(crossSubTxt)}</div>
-        </div>
-        <div class="fstat-tile ${sameTone}">
-          <div class="fstat-lbl">${esc(sameLblTxt)}</div>
-          <div class="fstat-val" style="color:${sameValColor}">${esc(sameValTxt)}</div>
-          <div class="fstat-sub">${esc(sameSubTxt)}</div>
+        <div class="cockpit-temp-actions">
+          <button type="button" class="btn btn-sm btn-quiet" style="color:var(--brand);padding:5px 7px;" id="openDoseGuideBtn" title="용량·24h 한도 상세">ⓘ 한도</button>
+          <button type="button" class="btn btn-temp-rec" id="openTempSheetBtn">🌡️ 체온 기록</button>
         </div>
       </div>
 
-      ${(mSum.activeAntipyretics || []).map((ap) => {
-        const dot = ap.drugKey === 'apap' ? '🔴' : (ap.drugKey === 'ibu' ? '🔵' : '🟣');
-        const bg = ap.drugKey === 'apap' ? 'var(--rose-soft)' : (ap.drugKey === 'ibu' ? 'var(--brand-soft)' : 'var(--purple-soft)');
-        const col = ap.drugKey === 'apap' ? 'var(--rose)' : (ap.drugKey === 'ibu' ? 'var(--brand)' : 'var(--purple)');
-        const quotaTxt = ap.mixedNsaid24
-          ? `24h ${ap.count24}/${ap.maxDoses}회 (${ap.groupPct24}%)`
-          : `24h ${ap.count24}/${ap.maxDoses}회 (${ap.drugMl24}/${ap.maxDailyMl}mL)`;
-        const remainShort = ap.sameRemainLabel.replace(' 남음', '');
-        let timerTxt = '';
-        let timerColor = col;
-        if (ap.limitReached) {
-          timerColor = 'var(--bad)';
-          if (ap.unlockTimeLabel) {
-            const unlockRemShort = (ap.unlockRemainLabel || '').replace(' 남음', '');
-            if (ap.playableAtMs > ap.unlockAtMs) {
-              timerTxt = `🔒 한도해제 ${ap.unlockTimeLabel}(+${ap.unlockFreedMl}mL) · 교차포함 ${ap.playableTimeLabel}~`;
-            } else {
-              timerTxt = `🔒 ${ap.unlockTimeLabel} 한도 해제 · ${unlockRemShort} 남음 (+${ap.unlockFreedMl}mL)`;
-            }
-          } else {
-            timerTxt = '🚨 24시간 최대 한도 도달';
-          }
-        } else if (ap.sameReady) {
-          timerColor = 'var(--good)';
-          timerTxt = '✅ 재복용 가능 (6h 경과)';
-        } else if (ap.sameCaution) {
-          timerColor = col;
-          timerTxt = `⏳ 4시간 경과 · 6h까지 ${remainShort} (${ap.sameTimeLabel}~)`;
-        } else {
-          timerColor = col;
-          timerTxt = `⏳ 6h까지 ${remainShort} (${ap.sameTimeLabel}~)`;
-        }
-        const barCls = ap.limitReached ? 'is-limit' : '';
-        return `
-          <div class="med-live-bar ${barCls}" style="background:${bg};">
-            <div class="med-live-top">
-              <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${dot} <b>${esc(ap.productName)} ${ap.doseMl}mL</b> · <b style="color:${ap.isQuotaHold ? 'var(--bad)' : col};">${ap.isQuotaHold ? '24h 한도 대기' : esc(ap.elapsedLabel)}</b></span>
-              <span class="muted" style="flex-shrink:0;">${esc(ap.atHm)} 복용</span>
-            </div>
-            <div class="med-live-sub">
-              <span style="color:${timerColor};overflow:hidden;text-overflow:ellipsis;">${esc(timerTxt)}</span>
-              <span class="med-live-quota" style="color:${ap.limitReached ? 'var(--bad)' : 'var(--text-2)'};">${esc(quotaTxt)}</span>
-            </div>
-          </div>
-        `;
-      }).join('')}
-
-      ${mSum.nose?.hasRecent ? `
-        <div class="med-live-bar ${mSum.nose.limitReached ? 'is-limit' : ''}" style="background:var(--good-soft);">
-          <div class="med-live-top">
-            <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">🟢 <b>${esc(mSum.nose.last.productName || '콜대원 노즈에스')} ${mSum.nose.last.doseMl}mL</b> · <b style="color:${mSum.nose.limitReached ? 'var(--bad)' : 'var(--good)'};">${esc(mSum.nose.elapsedLabel)}</b></span>
-            <span class="muted" style="flex-shrink:0;">${esc(mSum.nose.atHm)} 복용</span>
-          </div>
-          <div class="med-live-sub">
-            <span style="color:${mSum.nose.limitReached ? 'var(--bad)' : 'var(--good)'};overflow:hidden;text-overflow:ellipsis;">
-              ${mSum.nose.limitReached
-                ? (mSum.nose.unlockTimeLabel
-                  ? `🔒 ${esc(mSum.nose.unlockTimeLabel)} 한도 해제 (${esc(mSum.nose.unlockRemainLabel)})`
-                  : '🚨 24시간 최대 한도(4회) 도달')
-                : (mSum.nose.sameReady
-                  ? '✅ 다음 복용 가능 (4h 경과)'
-                  : `⏳ 다음까지 ${esc(mSum.nose.sameRemainLabel.replace(' 남음', ''))} (${esc(mSum.nose.sameTimeLabel)}~)`)}
-            </span>
-            <span class="med-live-quota" style="color:${mSum.nose.limitReached ? 'var(--bad)' : 'var(--text-2)'};">
-              24h ${mSum.nose.count24}/4회 (${mSum.nose.ml24}/${mSum.nose.maxDailyMl}mL)
-            </span>
-          </div>
-        </div>
-      ` : ''}
-
-      ${mSum.forbiddenNotice ? `
-        <div style="margin-top:7px;font-size:11.5px;font-weight:750;color:var(--bad);">
-          ⚠️ 파랑(이부프로펜)과 보라(맥시부펜)는 같은 계열이므로 서로 교차복용하지 마세요.
-        </div>
-      ` : ''}
-    </section>
-  `);
-
-  // 2순위: 타이머 바로 아래 원터치 빠른 기록 5타일 (체온 + 해열제 3종 + 콜대원 노즈에스)
-  const dApap = doses.find((d) => d.key === 'apap');
-  const dIbu = doses.find((d) => d.key === 'ibu');
-  const dDex = doses.find((d) => d.key === 'dex');
-  const dNose = doses.find((d) => d.key === 'nose_s');
-
-  parts.push(`
-    <section class="card">
-      <div class="card-head" style="margin-bottom:9px;">
-        <span style="font-size:13px;font-weight:800;">➕ 빠른 기록 (${currentWeight}kg)</span>
-        <button type="button" class="btn btn-sm btn-quiet" style="color:var(--brand);padding:2px 6px;" id="openDoseGuideBtn">ⓘ 용량·24h 한도</button>
+      <div class="drug-cockpit-grid">
+        ${drugCards.map((dc) => {
+          const accent = dc.key === 'apap'
+            ? 'var(--rose)'
+            : (dc.key === 'ibu' ? 'var(--brand)' : (dc.key === 'dex' ? 'var(--purple)' : 'var(--good)'));
+          const pillCls = (dc.state === 'age_blocked' || dc.state === 'age_caution')
+            ? 'st-age'
+            : `st-${dc.state}`;
+          const mainCol = dc.state === 'locked'
+            ? 'var(--bad)'
+            : (dc.state === 'caution_ready' ? accent : 'var(--text-1)');
+          const lowQuota = dc.pctLeft <= 15 || dc.state === 'locked';
+          const barCol = lowQuota ? 'var(--bad)' : accent;
+          return `
+            <button type="button" class="dc-card ${esc(dc.key)} ${dc.state === 'locked' ? 'is-locked' : ''}" data-open-med="${esc(dc.key)}">
+              <div class="dc-head">
+                <span class="dc-name">${dc.dot} ${esc(dc.labelName)}</span>
+                <span class="dc-pill ${pillCls}">${esc(dc.badgeTxt)}</span>
+              </div>
+              <div class="dc-body">
+                <div class="dc-main" style="color:${mainCol};">${esc(dc.mainTxt)}</div>
+                <div class="dc-sub">${esc(dc.subTxt)}</div>
+              </div>
+              <div class="dc-foot">
+                <div class="dc-rem" style="color:${lowQuota ? 'var(--bad)' : 'var(--text-2)'};">${esc(dc.remTxt)}</div>
+                <div class="dc-meter"><i style="width:${Math.max(4, dc.pctLeft)}%;background:${barCol};"></i></div>
+              </div>
+            </button>
+          `;
+        }).join('')}
       </div>
 
-      <div class="quick-med-5">
-        <button type="button" class="qmed-btn temp" id="openTempSheetBtn">
-          <span class="qmed-top">🌡️ 체온</span>
-          <span class="qmed-lbl">체온 기록</span>
-        </button>
-        <button type="button" class="qmed-btn apap" data-open-med="apap">
-          <span class="qmed-top">🔴 ${dApap.ageAllowed ? `${dApap.recMl}mL` : '주의'}</span>
-          <span class="qmed-lbl">아세트아미노펜</span>
-        </button>
-        <button type="button" class="qmed-btn ibu" data-open-med="ibu">
-          <span class="qmed-top">🔵 ${dIbu.ageAllowed ? `${dIbu.recMl}mL` : '6m미만'}</span>
-          <span class="qmed-lbl">이부프로펜</span>
-        </button>
-        <button type="button" class="qmed-btn dex" data-open-med="dex">
-          <span class="qmed-top">🟣 ${dDex.ageAllowed ? `${dDex.recMl}mL` : '6m미만'}</span>
-          <span class="qmed-lbl">맥시부펜</span>
-        </button>
-        <button type="button" class="qmed-btn nose" data-open-med="nose_s">
-          <span class="qmed-top">🟢 ${dNose.ageAllowed ? `${dNose.recMl}mL` : '2세미만'}</span>
-          <span class="qmed-lbl">콜대원 노즈에스</span>
-        </button>
+      <div class="cockpit-foot">
+        <span style="font-weight:750;color:var(--bad);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">⚠️ 이부프로펜·맥시부펜 교차복용 금지</span>
+        <span class="muted" style="flex-shrink:0;">카드 터치 → 입력</span>
       </div>
     </section>
   `);
@@ -1500,39 +1390,21 @@ function openQuickMedSheet(child, doseObj, currentWeight, mSum = null) {
     ? `1회 정량 ${doseObj.recMl}mL · 24시간 최대 4회(${doseObj.maxDailyMl}mL)${quotaHintTail}`
     : `1회 허용 ${doseObj.minMl}~${doseObj.maxMl}mL · 하루 최대 ${maxDoses}회(${doseObj.maxDailyMl}mL)${quotaHintTail}`;
 
-  // 실시간 복용 간격 및 24시간 최대 한도·해제 시각 안내 배너
+  // 카드 클릭 시 상단에 상세 상태(복용 가능 사유·교차/동일 간격·24시간 잔여량·해제 시각) 요약 박스 표시
+  const dcCard = (mSum?.drugCards || []).find((x) => x.key === doseObj.key) || null;
   let statusBannerHtml = '';
-  if (mSum) {
-    if (isNose && mSum.nose) {
-      if (mSum.nose.limitReached) {
-        statusBannerHtml = `<div class="alert-banner danger" style="margin-bottom:10px;">🔒 24시간 한도 도달 (${mSum.nose.count24}/4회 · ${mSum.nose.ml24}/${mSum.nose.maxDailyMl}mL)<br><b>${esc(mSum.nose.unlockTimeLabel)}</b> (${esc(mSum.nose.unlockRemainLabel)})에 <b>+${mSum.nose.unlockFreedMl}mL</b> 한도가 풀립니다.</div>`;
-      } else if (mSum.nose.hasRecent && !mSum.nose.sameReady) {
-        statusBannerHtml = `<div class="alert-banner warn" style="margin-bottom:10px;">⏳ 직전 복용 후 ${esc(mSum.nose.elapsedLabel)} · 다음 권장 ${esc(mSum.nose.sameTimeLabel)}~ (${esc(mSum.nose.sameRemainLabel)})</div>`;
-      }
-    } else if (!isNose) {
-      const sameGrp = (mSum.activeAntipyretics || []).find((a) => a.group === doseObj.group);
-      const grpCount = doseObj.group === 'APAP' ? (mSum.apapCount24 || 0) : (mSum.nsaidCount24 || 0);
-      const grpPct = doseObj.group === 'APAP' ? (mSum.apapPct || 0) : (mSum.nsaidPct || 0);
-      const crossWait = mSum.last && mSum.spec?.group !== doseObj.group
-        && (Date.now() < mSum.last.ms + (mSum.spec?.crossIntervalHours || 2) * 3600 * 1000);
-
-      if (qInfo?.quotaBlocked) {
-        const extraCross = qInfo.playableAtMs > qInfo.unlockAtMs
-          ? `<br>직전 해열제 교차간격(+2h)까지 합치면 <b>${esc(qInfo.playableTimeLabel)}</b> (${esc(qInfo.playableRemainLabel)})부터 복용 가능합니다.`
-          : ` (해제 후 최대 <b>${Math.min(doseObj.maxMl, qInfo.unlockAfterRemainMl)}mL</b> 가능)`;
-        statusBannerHtml = `<div class="alert-banner danger" style="margin-bottom:10px;">🔒 24시간 한도 대기 (${grpCount}/${maxDoses}회 · 잔여 ${qInfo.remainMl}mL)<br><b>${esc(qInfo.unlockTimeLabel)}</b> (${esc(qInfo.unlockRemainLabel)})에 <b>+${qInfo.unlockFreedMl}mL</b> 한도가 풀립니다.${extraCross}</div>`;
-      } else if (grpPct >= 75 || (qInfo && qInfo.remainDoses === 1)) {
-        statusBannerHtml = `<div class="alert-banner warn" style="margin-bottom:10px;">⚠️ 24시간 잔여 한도 <b>${qInfo?.remainMl ?? '-'}mL (${qInfo?.remainDoses ?? '-'}회)</b> 남음 · 첫 한도 회복 <b>${esc(qInfo?.nextDropTimeLabel || '')}</b> (${esc(qInfo?.nextDropRemainLabel || '')} · +${qInfo?.nextDropFreedMl || 0}mL)</div>`;
-      } else if (crossWait) {
-        statusBannerHtml = `<div class="alert-banner danger" style="margin-bottom:10px;">🚨 직전 ${esc(mSum.last.productName)} ${esc(mSum.elapsedLabel)} · 교차 최소 2시간(${esc(mSum.crossTimeLabel)}~) 전</div>`;
-      } else if (sameGrp && !sameGrp.sameReady) {
-        if (sameGrp.sameCaution) {
-          statusBannerHtml = `<div class="alert-banner info" style="margin-bottom:10px;">⏳ 직전 ${esc(sameGrp.productName)} <b>${esc(sameGrp.elapsedLabel)}</b> · 4시간 경과 · 6h까지 ${esc(sameGrp.sameRemainLabel.replace(' 남음', ''))} (${esc(sameGrp.sameTimeLabel)}~)</div>`;
-        } else {
-          statusBannerHtml = `<div class="alert-banner danger" style="margin-bottom:10px;">🚨 직전 ${esc(sameGrp.productName)} <b>${esc(sameGrp.elapsedLabel)}</b> (최소 4h ${esc(sameGrp.minTimeLabel)}~ · 권장 6h ${esc(sameGrp.sameTimeLabel)}~)</div>`;
-        }
-      }
-    }
+  if (dcCard) {
+    const toneCls = dcCard.state === 'locked'
+      ? 'danger'
+      : (dcCard.state === 'wait' ? 'warn' : 'info');
+    statusBannerHtml = `
+      <div class="alert-banner ${toneCls}" style="margin-bottom:10px;line-height:1.5;">
+        <div>${dcCard.reasonHtml}</div>
+        <div style="margin-top:4px;padding-top:4px;border-top:1px solid color-mix(in srgb, currentColor 18%, transparent);font-size:11.5px;">
+          ${dcCard.quotaDetailHtml}
+        </div>
+      </div>
+    `;
   }
 
   showSheet(
