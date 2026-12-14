@@ -1,6 +1,9 @@
 // 발열 분석, 체중 기반 해열제 정밀 용량 산출 및 단독·교차복용 안전 타이머 엔진
 import { ageMonthsOn } from './schedule.js';
 
+// 보드에 상시 노출할 활성 약물 목록 (추후 'ibu', 'nose_s' 또는 신규 약물 키만 추가하면 동일 방식으로 자동 노출됨)
+export const VISIBLE_DRUG_KEYS = ['apap', 'dex'];
+
 export const ANTIPYRETICS = [
   {
     key: 'apap',
@@ -482,6 +485,7 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
     };
   });
 
+  const visibleDrugCards = drugCards.filter((c) => VISIBLE_DRUG_KEYS.includes(c.key));
   const noseMaxDailyMl = qNose.maxDailyMl || 20;
   let nose = {
     ...qNose,
@@ -593,6 +597,7 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
       last: null,
       activeAntipyretics,
       drugCards,
+      visibleDrugCards,
       quotas,
       nose,
       apapCount24,
@@ -650,6 +655,7 @@ export function analyzeMedicationStatus(childId, medLogs, weightKg, nowMs = Date
     lastAtHm: fmtHM(last.ms),
     activeAntipyretics,
     drugCards,
+    visibleDrugCards,
     quotas,
     nose,
     spec,

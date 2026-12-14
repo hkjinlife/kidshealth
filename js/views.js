@@ -12,7 +12,7 @@ import {
 } from './schedule.js';
 import { enrichGrowthRows, buildGrowthReferenceCurve } from './growth.js';
 import {
-  ANTIPYRETICS, calcDrugDose, classifyTemp,
+  ANTIPYRETICS, VISIBLE_DRUG_KEYS, calcDrugDose, classifyTemp,
   analyzeMedicationStatus, analyzeFeverSummary,
 } from './fever.js';
 import {
@@ -1073,7 +1073,10 @@ function renderFever() {
     ? `${fSum.latest.site || '고막'} · ${fSum.latestElapsed}`
     : '체온 기록 없음';
 
-  const drugCards = mSum.drugCards || [];
+  const drugCards = mSum.visibleDrugCards
+    || (mSum.drugCards || []).filter((c) => VISIBLE_DRUG_KEYS.includes(c.key));
+  const gridColsCls = `cols-${Math.min(4, Math.max(2, drugCards.length))}`;
+  const hasBothNsaids = drugCards.some((c) => c.key === 'ibu') && drugCards.some((c) => c.key === 'dex');
 
   parts.push(`
     <section class="card">
@@ -1094,7 +1097,7 @@ function renderFever() {
         </div>
       </div>
 
-      <div class="drug-cockpit-grid">
+      <div class="drug-cockpit-grid ${gridColsCls}">
         ${drugCards.map((dc) => {
           const accent = dc.key === 'apap'
             ? 'var(--rose)'
@@ -1127,8 +1130,9 @@ function renderFever() {
       </div>
 
       <div class="cockpit-foot">
-        <span style="font-weight:750;color:var(--bad);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">⚠️ 이부프로펜·맥시부펜 교차복용 금지</span>
-        <span class="muted" style="flex-shrink:0;">카드 터치 → 입력</span>
+        ${hasBothNsaids
+          ? `<span style="font-weight:750;color:var(--bad);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">⚠️ 이부프로펜·맥시부펜 교차복용 금지</span><span class="muted" style="flex-shrink:0;">카드 터치 → 입력</span>`
+          : `<span class="muted">카드를 누르면 상세 시간 확인 및 복용량을 기록합니다</span>`}
       </div>
     </section>
   `);
@@ -1529,6 +1533,10 @@ function openQuickMedSheet(child, doseObj, currentWeight, mSum = null) {
 }
 
 function openDoseGuideSheet(child, currentWeight, doses, mSum) {
+  const visibleDoses = doses.filter((d) => VISIBLE_DRUG_KEYS.includes(d.key));
+  const showIbu = VISIBLE_DRUG_KEYS.includes('ibu');
+  const showNose = VISIBLE_DRUG_KEYS.includes('nose_s');
+
   showSheet(
     `💊 ${esc(child.shortName)} 해열제 안전 용량 · 24h 누적`,
     '체중 변경 시 1회 권장 용량이 즉시 재계산됩니다.',
@@ -1544,8 +1552,9 @@ function openDoseGuideSheet(child, currentWeight, doses, mSum) {
       <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">
         ${(() => {
           const qa = mSum.quotas?.apap;
-          const qn = mSum.quotas?.nsaid;
+          const qn = showIbu ? mSum.quotas?.nsaid : (mSum.quotas?.dex || mSum.quotas?.nsaid);
           const qnose = mSum.quotas?.nose_s;
+          const nsaidUsedMl = qn ? Number(Math.max(0, qn.maxDailyMl - qn.remainMl).toFixed(1)) : 0;
           const subLine = (q) => {
             if (!q || !q.count24) return '';
             if (q.quotaBlocked && q.unlockTimeLabel) {
@@ -1565,26 +1574,28 @@ function openDoseGuideSheet(child, currentWeight, doses, mSum) {
             </div>
             <div style="padding:9px 12px;border-radius:12px;border:1px solid var(--border);">
               <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:750;">
-                <span>🔵🟣 이부·덱시부프로펜(NSAID) 24시간 (최대 4회)</span>
-                <span>${mSum.nsaidCount24 || 0}/4회 (누적 ${mSum.nsaidPct}%)</span>
+                <span>${showIbu ? '🔵🟣 이부·덱시부프로펜(NSAID)' : '🟣 맥시부펜(덱시부프로펜)'} 24시간 (최대 4회)</span>
+                <span>${mSum.nsaidCount24 || 0}/4회 (${showIbu ? `누적 ${mSum.nsaidPct}%` : `${nsaidUsedMl}/${qn?.maxDailyMl || 25}mL · ${mSum.nsaidPct}%`})</span>
               </div>
-              <div class="gauge-bar"><i style="width:${Math.min(100, Math.max(mSum.nsaidPct, ((mSum.nsaidCount24 || 0) / 4) * 100))}%;background:${qn?.quotaBlocked ? 'var(--bad)' : 'var(--brand)'}"></i></div>
+              <div class="gauge-bar"><i style="width:${Math.min(100, Math.max(mSum.nsaidPct, ((mSum.nsaidCount24 || 0) / 4) * 100))}%;background:${qn?.quotaBlocked ? 'var(--bad)' : 'var(--purple)'}"></i></div>
               ${subLine(qn)}
             </div>
-            <div style="padding:9px 12px;border-radius:12px;border:1px solid var(--border);">
-              <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:750;">
-                <span>🟢 콜대원 노즈에스 24시간 (최대 4회)</span>
-                <span>${mSum.nose?.count24 || 0}/4회 (${mSum.nose?.ml24 || 0}/${mSum.nose?.maxDailyMl || 20}mL)</span>
+            ${showNose ? `
+              <div style="padding:9px 12px;border-radius:12px;border:1px solid var(--border);">
+                <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:750;">
+                  <span>🟢 콜대원 노즈에스 24시간 (최대 4회)</span>
+                  <span>${mSum.nose?.count24 || 0}/4회 (${mSum.nose?.ml24 || 0}/${mSum.nose?.maxDailyMl || 20}mL)</span>
+                </div>
+                <div class="gauge-bar"><i style="width:${Math.min(100, ((mSum.nose?.count24 || 0) / 4) * 100)}%;background:${mSum.nose?.limitReached ? 'var(--bad)' : 'var(--good)'}"></i></div>
+                ${subLine(qnose)}
               </div>
-              <div class="gauge-bar"><i style="width:${Math.min(100, ((mSum.nose?.count24 || 0) / 4) * 100)}%;background:${mSum.nose?.limitReached ? 'var(--bad)' : 'var(--good)'}"></i></div>
-              ${subLine(qnose)}
-            </div>
+            ` : ''}
           `;
         })()}
       </div>
 
       <div style="font-size:12.5px;line-height:1.6;display:flex;flex-direction:column;gap:6px;">
-        ${doses.map((d) => {
+        ${visibleDoses.map((d) => {
           const dot = d.key === 'apap' ? '🔴' : d.key === 'ibu' ? '🔵' : (d.key === 'nose_s' ? '🟢' : '🟣');
           if (d.key === 'nose_s') {
             return `<div style="padding:9px 11px;border-radius:12px;background:var(--subtle);">
@@ -1592,14 +1603,14 @@ function openDoseGuideSheet(child, currentWeight, doses, mSum) {
               1회 정량 <b>${d.recMl}mL</b> · 24시간 최대 4회(${d.maxDailyMl}mL) · 4~6시간 간격 (만 2세 이상)
             </div>`;
           }
-          const intvNote = '기본 6시간 권장 (4시간 경과 시 주의 표시)';
+          const intvNote = '기본 6시간 권장 (4시간 경과 시 투여 가능 · 반대 계열과 교차는 2시간 간격)';
           return `<div style="padding:9px 11px;border-radius:12px;background:var(--subtle);">
             <b>${dot} ${esc(d.shortName)}</b> (${d.concMgPerMl}mg/mL)<br>
             1회 권장 <b>${d.recMl}mL</b> (허용 ${d.minMl}~${d.maxMl}mL) · 24시간 최대 ${d.maxDailyDoses}회(${d.maxDailyMl}mL)<br>
             <span class="muted">${intvNote}</span>
           </div>`;
         }).join('')}
-        <div class="muted">⚠️ 파랑(이부프로펜)과 보라(덱시부프로펜)는 같은 NSAID 계열이므로 서로 교차복용하지 마세요.</div>
+        ${showIbu ? `<div class="muted">⚠️ 파랑(이부프로펜)과 보라(덱시부프로펜)는 같은 NSAID 계열이므로 서로 교차복용하지 마세요.</div>` : ''}
       </div>
     `,
   );
@@ -1707,16 +1718,21 @@ function openFeverLogDetailSheet(kind, id) {
   let selectedKey = row.drugKey || 'apap';
   const child = state.data.children.find((c) => c.id === row.childId) || activeSingleChild();
   const wUsed = row.weightKgUsed || latestWeightKg(row.childId) || 10;
+  const editDrugMeta = [
+    { key: 'apap', label: '🔴 아세트아미노펜' },
+    { key: 'ibu', label: '🔵 이부프로펜' },
+    { key: 'dex', label: '🟣 맥시부펜' },
+    { key: 'nose_s', label: '🟢 콜대원 노즈' },
+  ].filter((x) => VISIBLE_DRUG_KEYS.includes(x.key) || x.key === selectedKey);
 
   showSheet(
     `💊 투약 기록 수정`,
     `기준 체중 ${wUsed}kg · 시각이나 용량을 바꾸면 복용 간격 타이머도 자동 갱신됩니다.`,
     `
-      <div class="seg-4" style="margin-bottom:10px;" id="emDrugSeg">
-        <button type="button" class="seg-btn ${selectedKey === 'apap' ? 'is-active' : ''}" data-em-drug="apap">🔴 아세트아미노펜</button>
-        <button type="button" class="seg-btn ${selectedKey === 'ibu' ? 'is-active' : ''}" data-em-drug="ibu">🔵 이부프로펜</button>
-        <button type="button" class="seg-btn ${selectedKey === 'dex' ? 'is-active' : ''}" data-em-drug="dex">🟣 맥시부펜</button>
-        <button type="button" class="seg-btn ${selectedKey === 'nose_s' ? 'is-active' : ''}" data-em-drug="nose_s">🟢 콜대원 노즈</button>
+      <div style="display:grid;grid-template-columns:repeat(${Math.min(4, editDrugMeta.length)},minmax(0,1fr));gap:5px;margin-bottom:10px;" id="emDrugSeg">
+        ${editDrugMeta.map((dm) => `
+          <button type="button" class="seg-btn ${selectedKey === dm.key ? 'is-active' : ''}" data-em-drug="${dm.key}">${dm.label}</button>
+        `).join('')}
       </div>
       <div class="row-2">
         <label class="field">복용량 (mL)
