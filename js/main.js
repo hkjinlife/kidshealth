@@ -1,6 +1,6 @@
 // 앱 시작점: 화면 핀치줌·더블탭 확대 원천 차단, 데이터 부팅, 영구 자동 동기화 연결
 import { state, boot, onChange, save, saveUI, applyIncoming } from './store.js';
-import { render, toast } from './views.js';
+import { render, toast } from './views.js?v=21';
 import * as gd from './gdrive.js';
 
 /* ---------- iOS Safari / PWA 핀치 줌 & 더블탭 확대 원천 차단 ---------- */
@@ -48,8 +48,9 @@ function paintSaveState() {
     saveStateEl.textContent = gd.needsLogin() ? '재동기화 필요' : '드라이브 동기화';
     if (statusDotEl) statusDotEl.className = gd.needsLogin() ? 'status-dot dirty' : 'status-dot';
   } else {
-    saveStateEl.textContent = state.fileHandle ? '로컬 연결됨' : '잠금 상태';
-    if (statusDotEl) statusDotEl.className = 'status-dot dirty';
+    const isLocal = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+    saveStateEl.textContent = state.fileHandle ? '로컬 연결됨' : (isLocal ? '로컬 미리보기' : '잠금 상태');
+    if (statusDotEl) statusDotEl.className = (state.fileHandle || isLocal) ? 'status-dot' : 'status-dot locked';
   }
 }
 
@@ -176,6 +177,10 @@ setInterval(() => {
   }
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
+      navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
+    } else {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
   }
 })();

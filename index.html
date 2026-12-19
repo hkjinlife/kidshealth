@@ -7,9 +7,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="건강수첩">
-<meta name="theme-color" content="#2563eb">
+<meta name="theme-color" content="#131b2e">
 <title>건강수첩</title>
-<link rel="stylesheet" href="app.css?v=19">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" crossorigin="anonymous">
+<link rel="stylesheet" href="app.css?v=21">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
@@ -21,7 +22,11 @@
   <div class="header-inner">
     <div class="brand-row">
       <div class="brand-left">
-        <div class="brand-badge" id="brandBadge">✚</div>
+        <div class="brand-badge" id="brandBadge" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12h4l2.5-6 5 12 2.5-6H21"/>
+          </svg>
+        </div>
         <div class="brand-title-wrap">
           <div class="title-line">
             <h1 id="appTitle">건강수첩</h1>
@@ -30,53 +35,82 @@
           <div class="save-state" id="saveState">불러오는 중…</div>
         </div>
       </div>
-      <div class="topbar-actions">
-        <div class="child-pills-compact" id="childSwitch" role="tablist" aria-label="자녀 선택"></div>
-        <button class="pill-action warn" id="syncBtn" type="button" hidden>↻</button>
-        <button class="pill-action" id="pullBtn" type="button" title="최신 데이터 새로고침" hidden>↻</button>
-        <button class="pill-action" id="saveBtn" type="button" title="즉시 저장" hidden>💾</button>
+
+      <!-- 데스크톱·태블릿 중앙 인라인 6탭 -->
+      <nav class="desktop-tabs" id="topTabs" role="tablist" aria-label="주 메뉴">
+        <button class="tab is-active" data-view="home" role="tab" type="button">
+          <svg class="tab-svg" viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9.5 20v-5.5h5V20"/></svg>
+          <span>홈</span>
+        </button>
+        <button class="tab" data-view="schedule" role="tab" type="button">
+          <svg class="tab-svg" viewBox="0 0 24 24"><path d="M12 3l7.5 3.5v5c0 4.8-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.7-7.5-9.5v-5L12 3z"/><path d="M9 12.2l2.1 2.1 4.2-4.3"/></svg>
+          <span>접종·검진</span>
+        </button>
+        <button class="tab" data-view="fever" role="tab" type="button">
+          <svg class="tab-svg" viewBox="0 0 24 24"><path d="M14 14.76V5a2 2 0 1 0-4 0v9.76a4 4 0 1 0 4 0z"/><path d="M12 11v5"/></svg>
+          <span>발열·투약</span>
+        </button>
+        <button class="tab" data-view="growth" role="tab" type="button">
+          <svg class="tab-svg" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/><path d="M16 7h5v5"/></svg>
+          <span>성장</span>
+        </button>
+        <button class="tab" data-view="emergency" role="tab" type="button">
+          <svg class="tab-svg" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M12 8v8"/><path d="M8 12h8"/></svg>
+          <span>응급·약국</span>
+        </button>
+        <button class="tab" data-view="settings" role="tab" type="button">
+          <svg class="tab-svg" viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2.2"/><circle cx="15" cy="17" r="2.2"/></svg>
+          <span>설정</span>
+        </button>
+      </nav>
+
+      <div class="topbar-actions" id="headerActions">
+        <div class="segmented" id="childSwitch" role="tablist" aria-label="자녀 선택"></div>
+        <button class="pill-action warn" id="syncBtn" type="button" hidden title="동기화 확인">동기화</button>
+        <button class="pill-action" id="pullBtn" type="button" title="최신 데이터 새로고침" aria-label="새로고침" hidden>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+        </button>
+        <button class="pill-action" id="saveBtn" type="button" title="즉시 저장" aria-label="즉시 저장" hidden>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+        </button>
       </div>
     </div>
-
-    <!-- 데스크톱·태블릿 상단 캡슐 내비게이션 -->
-    <nav class="top-nav-wide" id="topTabs" role="tablist">
-      <button class="nav-pill is-active" data-view="home" type="button"><span>🏠</span><span>홈</span></button>
-      <button class="nav-pill" data-view="schedule" type="button"><span>💉</span><span>접종·검진</span></button>
-      <button class="nav-pill" data-view="fever" type="button"><span>🌡️</span><span>발열·투약</span></button>
-      <button class="nav-pill" data-view="growth" type="button"><span>📈</span><span>성장</span></button>
-      <button class="nav-pill" data-view="emergency" type="button"><span>🚑</span><span>응급·검색</span></button>
-      <button class="nav-pill" data-view="settings" type="button"><span>⚙️</span><span>설정</span></button>
-    </nav>
   </div>
 </header>
 
 <main id="app" class="app"></main>
 
-<!-- 모바일 플로팅 하단 탭 바 -->
+<!-- 모바일 플로팅 하단 6탭 바 -->
 <nav class="bottom-nav" id="bottomTabs" role="tablist" aria-label="주 메뉴">
-  <button class="bnav-item is-active" data-view="home" type="button">
-    <span class="bnav-icon">🏠</span><span class="bnav-label">홈</span>
+  <button class="bnav-item is-active" data-view="home" role="tab" type="button">
+    <svg class="bnav-svg" viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M9.5 20v-5.5h5V20"/></svg>
+    <span class="bnav-label">홈</span>
   </button>
-  <button class="bnav-item" data-view="schedule" type="button">
-    <span class="bnav-icon">💉</span><span class="bnav-label">접종·검진</span>
+  <button class="bnav-item" data-view="schedule" role="tab" type="button">
+    <svg class="bnav-svg" viewBox="0 0 24 24"><path d="M12 3l7.5 3.5v5c0 4.8-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.7-7.5-9.5v-5L12 3z"/><path d="M9 12.2l2.1 2.1 4.2-4.3"/></svg>
+    <span class="bnav-label">접종</span>
   </button>
-  <button class="bnav-item" data-view="fever" type="button">
-    <span class="bnav-icon">🌡️</span><span class="bnav-label">발열·투약</span>
+  <button class="bnav-item" data-view="fever" role="tab" type="button">
+    <svg class="bnav-svg" viewBox="0 0 24 24"><path d="M14 14.76V5a2 2 0 1 0-4 0v9.76a4 4 0 1 0 4 0z"/><path d="M12 11v5"/></svg>
+    <span class="bnav-label">투약</span>
   </button>
-  <button class="bnav-item" data-view="growth" type="button">
-    <span class="bnav-icon">📈</span><span class="bnav-label">성장</span>
+  <button class="bnav-item" data-view="growth" role="tab" type="button">
+    <svg class="bnav-svg" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/><path d="M16 7h5v5"/></svg>
+    <span class="bnav-label">성장</span>
   </button>
-  <button class="bnav-item" data-view="emergency" type="button">
-    <span class="bnav-icon">🚑</span><span class="bnav-label">응급·검색</span>
+  <button class="bnav-item" data-view="emergency" role="tab" type="button">
+    <svg class="bnav-svg" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M12 8v8"/><path d="M8 12h8"/></svg>
+    <span class="bnav-label">응급</span>
   </button>
-  <button class="bnav-item" data-view="settings" type="button">
-    <span class="bnav-icon">⚙️</span><span class="bnav-label">설정</span>
+  <button class="bnav-item" data-view="settings" role="tab" type="button">
+    <svg class="bnav-svg" viewBox="0 0 24 24"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2.2"/><circle cx="15" cy="17" r="2.2"/></svg>
+    <span class="bnav-label">설정</span>
   </button>
 </nav>
 
 <div id="modalRoot"></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script type="module" src="js/main.js?v=19"></script>
+<script type="module" src="js/main.js?v=21"></script>
 </body>
 </html>
